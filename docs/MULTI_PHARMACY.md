@@ -65,3 +65,25 @@ Do not deploy customer data to Render's ephemeral filesystem. The current demo u
 7. Deploy to durable storage, run restore tests, and only then onboard paying pharmacies.
 
 Never use the current single-pharmacy demo database as the shared registry or expose the tenant provisioning helper as an unauthenticated public endpoint.
+
+
+## Super Admin web console
+
+When the server is started with both `--registry` and `--tenant-root`, the platform operator console is available at `/control/`. It authenticates against the separate operator database (not any pharmacy database). Sign in with an operator staff account whose role is `admin`.
+
+The console can:
+- list pharmacy names, slugs, account statuses and plan metadata
+- activate, suspend or cancel an account
+- change plan metadata between trial, starter, business and enterprise
+
+All tenant-management API calls require an authenticated operator admin session and write an audit event to the operator database. The browser stores only the short-lived bearer token in session storage; sign out ends the server-side session. Do not create ordinary pharmacy staff accounts in the operator database.
+
+The console changes status and plan metadata only. **It does not collect payments, enforce feature quotas, create public signups, or recover a pharmacy PIN.** Plan names are not a billing integration. Provision new pharmacies with the operator CLI after verifying the customer and setting up a unique first-admin PIN.
+
+Example operator startup:
+
+```powershell
+pharmacy --db .\\operator.sqlite3 serve --bind 0.0.0.0:8080 --allow-remote --registry .\\registry.sqlite3 --tenant-root .\\tenants
+```
+
+Open `https://your-domain.example/control/` behind a TLS reverse proxy. Never expose the HTTP listener directly to the public internet. Use a strong, unique operator PIN and restrict access to the console at the proxy or VPN layer as an additional safeguard.
