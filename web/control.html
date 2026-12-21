@@ -25,6 +25,18 @@
   </section>
   <section id="tenants-panel" class="panel hidden">
     <div class="row row-between"><div><h1>Pharmacy accounts</h1><p id="count">Loading accounts…</p></div></div>
+    <details class="provision-panel">
+      <summary>Register a new pharmacy</summary>
+      <form id="provision-form" class="provision-grid">
+        <label>Pharmacy name<input id="new-name" required maxlength="120" placeholder="Lakeview Pharmacy"></label>
+        <label>URL slug<input id="new-slug" required minlength="3" maxlength="40" pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="lakeview-pharmacy"></label>
+        <label>First admin username<input id="new-admin-username" required minlength="2" maxlength="32" placeholder="owner"></label>
+        <label>First admin full name<input id="new-admin-name" required maxlength="120" placeholder="Pharmacy Owner"></label>
+        <label>Temporary admin PIN<input id="new-admin-pin" type="password" required minlength="6" maxlength="256" autocomplete="new-password"></label>
+        <button type="submit">Create pharmacy account</button>
+      </form>
+      <p class="muted">The first admin can sign in at <code>/p/{slug}/</code>. Give the PIN to the customer securely and have them change it after first sign-in.</p>
+    </details>
     <div class="table-wrap"><table><thead><tr><th>Pharmacy</th><th>URL slug</th><th>Status</th><th>Plan</th></tr></thead><tbody id="tenant-rows"></tbody></table></div>
     <div id="action-message" class="message" role="status"></div>
   </section>
