@@ -621,6 +621,7 @@ fn policy(cmd: &Cmd) -> (Role, &'static str, bool) {
         Cmd::Backup { .. } => (Admin, "backup", true),
         Cmd::Serve { .. } => (Admin, "server.start", false),
         Cmd::Whoami => (Assistant, "whoami", false),
+        Cmd::Tenant(_) => (Admin, "tenant.control", true), // handled before pharmacy login
     }
 }
 
