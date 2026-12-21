@@ -382,6 +382,7 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
         let asset = |body: &str, ctype: &'static str, html: bool| Reply { status: 200, ctype, body: body.as_bytes().to_vec(), html };
         match path {
             "/" | "/index.html" if prefix == Some("/control") => return Ok(asset(CONTROL_INDEX, "text/html; charset=utf-8", true)),
+            "" if prefix == Some("/control") => return Ok(asset(CONTROL_INDEX, "text/html; charset=utf-8", true)),
             "/control.js" if prefix == Some("/control") => return Ok(asset(CONTROL_JS, "text/javascript; charset=utf-8", true)),
             "/control.css" if prefix == Some("/control") => return Ok(asset(CONTROL_CSS, "text/css; charset=utf-8", true)),
             "/" | "/index.html" => return Ok(asset(INDEX, "text/html; charset=utf-8", true)),
