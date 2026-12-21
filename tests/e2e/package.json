@@ -1,0 +1,6 @@
+{
+  "name": "pharmacy-e2e",
+  "private": true,
+  "description": "Drives the real web page (app.js) in jsdom against a real server",
+  "devDependencies": { "jsdom": "^26.0.0" }
+}

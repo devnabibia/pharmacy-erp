@@ -1,0 +1,132 @@
+const { JSDOM } = require('jsdom');
+const BASE = 'http://127.0.0.1:' + (process.env.PORT || 18080);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let pass = 0, fail = 0;
+const ok = (c, name) => { if (c) { pass++; console.log('PASS  ' + name); } else { fail++; console.log('FAIL  ' + name); } };
+
+async function waitFor(fn, what, ms = 5000) {
+  const t = Date.now();
+  while (Date.now() - t < ms) { try { const v = fn(); if (v) return v; } catch (_) {} await sleep(25); }
+  throw new Error('timed out waiting for: ' + what);
+}
+async function open(pre) {
+  const dom = await JSDOM.fromURL(BASE + '/', {
+    runScripts: 'dangerously', resources: 'usable', pretendToBeVisual: true,
+    beforeParse(w) { w.fetch = (u, o) => fetch(new URL(u, BASE).href, o); if (pre) pre(w); },
+  });
+  return dom.window;
+}
+const $ = (w, sel) => w.document.querySelector(sel);
+const $$ = (w, sel) => [...w.document.querySelectorAll(sel)];
+const withText = (w, sel, text) => $$(w, sel).find((e) => e.textContent.includes(text));
+const type = (w, el, v) => { el.value = v; el.dispatchEvent(new w.Event('input', { bubbles: true })); el.dispatchEvent(new w.Event('change', { bubbles: true })); };
+const click = (el) => el.dispatchEvent(new el.ownerDocument.defaultView.MouseEvent('click', { bubbles: true }));
+
+async function login(w, user, pin) {
+  const u = await waitFor(() => $(w, 'input[placeholder=Username]'), 'login form');
+  type(w, u, user); type(w, $(w, 'input[placeholder=PIN]'), pin);
+  click(withText(w, 'button', 'Sign in'));
+}
+
+(async () => {
+  // ---------------- pharmacist ----------------
+  let w = await open();
+  await login(w, 'phil', 'phil-pin-1');
+  await waitFor(() => $(w, 'header') && $(w, 'header').textContent.includes('phil (pharmacist) at MAIN'), 'header shows who/where');
+  ok(true, 'logged in; header shows user, role and branch');
+  ok(!!withText(w, 'nav button', 'Report'), 'pharmacist sees the Report tab');
+
+  const search = await waitFor(() => $(w, 'input[placeholder^="Search medicines"]'), 'sell view');
+  type(w, search, 'Parac');
+  const row = await waitFor(() => withText(w, 'tbody tr.click', 'Paracetamol 500mg'), 'search result');
+  ok(!withText(w, 'tbody tr.click', 'Amoxicillin'), 'search filters the list');
+  click(row);
+  await waitFor(() => $(w, '#total') && $(w, '#total').textContent === '5.00', 'cart total 5.00');
+  ok(true, 'clicking a medicine adds it to the cart; total is 5.00');
+
+  const cust = $$(w, 'select').find((s) => s.textContent.includes('Walk-in'));
+  type(w, cust, '1');
+  type(w, search, 'Amoxi');
+  click(await waitFor(() => withText(w, 'tbody tr.click', 'Amoxicillin 500mg'), 'amoxicillin row'));
+  const warn = await waitFor(() => withText(w, '.note.bad', 'ALLERGY'), 'live allergy warning');
+  ok(warn.textContent.includes('Achieng Otieno'), 'allergy warning appears live as the basket changes');
+  ok(!$(w, 'input[placeholder^="Pharmacist: reason"]'), 'no override box before the sale is attempted');
+
+  type(w, $(w, 'input[placeholder^="Prescription ref"]'), 'RX-UI-1');
+  click(withText(w, 'button', 'Complete sale'));
+  const reason = await waitFor(() => $(w, 'input[placeholder^="Pharmacist: reason"]'), 'override box after 409');
+  ok(!!withText(w, '.note.warn', 'override'), 'sale is stopped and the pharmacist is offered an override');
+  click(withText(w, 'button', 'Override and sell'));
+  await waitFor(() => withText(w, '.note.warn, .note.bad', 'override'), 'blank reason message').catch(() => {});
+  ok(!withText(w, '.note.good', 'Sale #'), 'blank override reason does not sell');
+  const reason2 = $(w, 'input[placeholder^="Pharmacist: reason"]');
+  type(w, reason2, 'Prescriber confirmed; tolerated before');
+  click(withText(w, 'button', 'Override and sell'));
+  const good = await waitFor(() => withText(w, '.note.good', 'Sale #'), 'sale success');
+  ok(good.textContent.includes('Total 20.50'), 'override sale completes (' + good.textContent.trim() + ')');
+  ok(!!withText(w, '.note.warn', 'Safety override: Prescriber confirmed'), 'receipt shows the safety override');
+  ok(!$(w, '#total') || $(w, '#total').textContent === '0.00', 'cart is cleared after the sale');
+
+  click(withText(w, 'nav button', 'Sales'));
+  click(await waitFor(() => $(w, 'tbody tr.click'), 'sales list row'));
+  await waitFor(() => withText(w, 'h2', 'Return items'), 'return form');
+  ok(true, 'sales tab lists sales; opening one shows the receipt and a return form');
+  const rq = $$(w, 'input[type=number]')[0]; type(w, rq, '1'); 
+  type(w, $(w, 'input[placeholder="Reason for return"]'), 'UI test');
+  click(withText(w, 'button', 'Refund'));
+  const refund = await waitFor(() => withText(w, '.note.good', 'Refund'), 'refund result');
+  ok(refund.textContent.includes('not restocked'), 'return refunds and is NOT restocked by default (' + refund.textContent.trim() + ')');
+
+  click(withText(w, 'nav button', 'Report'));
+  await waitFor(() => withText(w, '.kpi', 'Gross profit'), 'report KPIs');
+  ok(true, 'report tab shows the daily figures');
+
+  click(withText(w, 'nav button', 'Alerts'));
+  await waitFor(() => withText(w, 'h2', 'Low stock'), 'alerts'); ok(true, 'alerts tab renders');
+  click(withText(w, 'nav button', 'Stock'));
+  await waitFor(() => withText(w, 'th', 'Batch'), 'stock'); ok(true, 'stock tab renders');
+
+  // XSS: hostile customer data must be shown as text, never executed or parsed as HTML
+  const tok = w.sessionStorage.getItem('token');
+  const evil = '<img src=x onerror="window.__xss=1"><script>window.__xss=2</script>';
+  const r = await fetch(BASE + '/api/customers', { method: 'POST', headers: { Authorization: 'Bearer ' + tok }, body: JSON.stringify({ name: evil, phone: '"><svg onload=window.__xss=3>' }) });
+  ok(r.status === 201, 'hostile customer record accepted as plain data');
+  click(withText(w, 'nav button', 'Customers'));
+  await waitFor(() => withText(w, 'td', '<img src=x'), 'hostile name rendered');
+  await sleep(200);
+  ok(w.__xss === undefined, 'no script from customer data executed');
+  ok(!$(w, 'img[src="x"]') && !$(w, 'svg[onload]'), 'customer data was not parsed as HTML');
+  ok(withText(w, 'td', '<img src=x').textContent === evil, 'it is displayed literally, character for character');
+
+  click(withText(w, 'button', 'Log out'));
+  await waitFor(() => $(w, 'input[placeholder=Username]'), 'back at login');
+  ok(w.sessionStorage.getItem('token') === null, 'logout clears the token');
+  const res = await fetch(BASE + '/api/me', { headers: { Authorization: 'Bearer ' + tok } });
+  ok(res.status === 401, 'the old token no longer works on the server');
+  w.close();
+
+  // ---------------- assistant ----------------
+  w = await open();
+  await login(w, 'amy', 'amy-pin-1');
+  await waitFor(() => $(w, 'header') && $(w, 'header').textContent.includes('amy (assistant)'), 'assistant header');
+  ok(!withText(w, 'nav button', 'Report'), 'assistant does not see the Report tab');
+  const s2 = await waitFor(() => $(w, 'input[placeholder^="Search medicines"]'), 'sell view (amy)');
+  type(w, $$(w, 'select').find((s) => s.textContent.includes('Walk-in')), '1');
+  type(w, s2, 'Amoxi');
+  click(await waitFor(() => withText(w, 'tbody tr.click', 'Amoxicillin 500mg'), 'row'));
+  await waitFor(() => withText(w, '.note.bad', 'ALLERGY'), 'warning for assistant');
+  type(w, $(w, 'input[placeholder^="Prescription ref"]'), 'RX-UI-2');
+  click(withText(w, 'button', 'Complete sale'));
+  await waitFor(() => withText(w, '.note.warn', 'pharmacist must review'), 'assistant told to ask a pharmacist');
+  ok(!$(w, 'input[placeholder^="Pharmacist: reason"]'), 'assistant is offered NO override box');
+  w.close();
+
+  // ---------------- dead token ----------------
+  w = await open((win) => win.sessionStorage.setItem('token', 'not-a-real-token'));
+  await waitFor(() => $(w, 'input[placeholder=Username]'), 'login shown for a dead token');
+  ok(true, 'a stale token in the browser falls back to the login screen');
+  w.close();
+
+  console.log(`\nUI checks: passed=${pass} failed=${fail}`);
+  process.exit(fail ? 1 : 0);
+})().catch((e) => { console.log('ERROR ' + e.message); process.exit(2); });

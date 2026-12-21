@@ -1,0 +1,98 @@
+#!/bin/bash
+# End-to-end API checks. Needs a running server: use run.sh, which seeds a fixture and starts one.
+BODY=$(mktemp)
+U=http://127.0.0.1:${PORT:-18080}
+pass=0; fail=0
+check() { # name expected actual
+  if [ "$2" == "$3" ]; then pass=$((pass+1)); echo "PASS  $1"; else fail=$((fail+1)); echo "FAIL  $1   (expected '$2', got '$3')"; fi; }
+code() { curl -s -o $BODY -w '%{http_code}' "$@"; }
+login() { curl -s -X POST $U/api/login -d "{\"username\":\"$1\",\"pin\":\"$2\"}" | python3 -c 'import sys,json; print(json.load(sys.stdin).get("token",""))'; }
+j() { python3 -c "import sys,json; d=json.load(sys.stdin); print($1)"; }
+
+# --- transport / hardening
+H=$(curl -s -D- -o /dev/null $U/ | tr -d '\r')
+check "index served"                     "200" "$(code $U/)"
+check "CSP header present"               "1" "$(echo "$H" | grep -ci '^content-security-policy: default-src .none.')"
+check "nosniff + frame deny"             "2" "$(echo "$H" | grep -ciE '^(x-content-type-options: nosniff|x-frame-options: deny)')"
+check "no CORS header"                   "0" "$(echo "$H" | grep -ci 'access-control')"
+check "app.js served"                    "200" "$(code $U/app.js)"
+check "bad Host header refused (rebinding)" "400" "$(code -H 'Host: evil.example' $U/api/health)"
+check "unknown path 404"                 "404" "$(code $U/nope)"
+check "no token -> 401"                  "401" "$(code $U/api/me)"
+check "garbage token -> 401"             "401" "$(code -H 'Authorization: Bearer abc' $U/api/me)"
+check "login: invalid JSON -> 400"       "400" "$(code -X POST $U/api/login -d 'not json')"
+check "login: huge body -> 413"          "413" "$(head -c 1200000 /dev/zero | tr '\0' 'a' | curl -s -o $BODY -w '%{http_code}' -X POST $U/api/login --data-binary @-)"
+check "login: wrong pin -> 401"          "401" "$(code -X POST $U/api/login -d '{"username":"phil","pin":"wrong-pin"}')"
+check "login: unknown user same message" "$(j 'd["error"]' < $BODY)" "$(curl -s -X POST $U/api/login -d '{"username":"ghost","pin":"wrong-pin"}' | j 'd["error"]')"
+
+# --- sessions
+PHIL=$(login phil phil-pin-1); AMY=$(login amy amy-pin-1); ESTHER=$(login esther esther-pin-1); GRACE=$(login grace admin-pin-1)
+check "tokens are 64 hex chars"          "64" "${#PHIL}"
+A() { echo "Authorization: Bearer $1"; }
+check "me (phil)"                        "pharmacist MAIN" "$(curl -s -H "$(A $PHIL)" $U/api/me | j 'd["role"]+" "+d["branch"]')"
+
+# --- reads, scoped to branch
+check "medicines at MAIN"                "200" "$(code -H "$(A $PHIL)" $U/api/medicines)"
+MAINSTOCK=$(curl -s -H "$(A $PHIL)" "$U/api/medicines?q=Amoxi" | j 'd[0]["stock"]')
+ELDSTOCK=$(curl -s -H "$(A $ESTHER)" "$U/api/medicines?q=Amoxi" | j 'd[0]["stock"]')
+check "stock differs per branch (MAIN vs ELD)" "yes" "$([ "$MAINSTOCK" != "$ELDSTOCK" ] && echo yes || echo no)"
+check "alerts"                           "200" "$(code -H "$(A $PHIL)" $U/api/alerts)"
+check "stock list"                       "200" "$(code -H "$(A $AMY)" $U/api/stock)"
+
+# --- roles
+check "assistant cannot view reports"    "403" "$(code -H "$(A $AMY)" $U/api/report/daily)"
+check "pharmacist can view reports"      "200" "$(code -H "$(A $PHIL)" $U/api/report/daily)"
+check "assistant cannot read allergies"  "403" "$(code -H "$(A $AMY)" $U/api/customers/1/allergies)"
+check "pharmacist reads allergies"       "200" "$(code -H "$(A $PHIL)" $U/api/customers/1/allergies)"
+check "assistant cannot return"          "403" "$(code -X POST -H "$(A $AMY)" $U/api/sales/1/returns -d '{"items":[{"medicine":"Paracetamol 500mg","qty":1}],"reason":"x"}')"
+
+# --- safety: allergy blocks the sale (customer 1 is allergic to amoxicillin)
+SALE='{"customer_id":1,"rx":"RX-W1","items":[{"medicine":"Amoxicillin 500mg","qty":1}]}'
+check "check endpoint shows the warning" "1" "$(curl -s -X POST -H "$(A $PHIL)" $U/api/sales/check -d "$SALE" | j 'len(d["warnings"])')"
+check "sale blocked -> 409"              "409" "$(code -X POST -H "$(A $PHIL)" $U/api/sales -d "$SALE")"
+check "409 carries structured warnings"  "allergy" "$(j 'd["warnings"][0]["kind"]' < $BODY)"
+check "assistant override refused"       "403" "$(code -X POST -H "$(A $AMY)" $U/api/sales -d "${SALE%\}},\"override_reason\":\"she says ok\"}")"
+check "blank override reason refused"    "409" "$(code -X POST -H "$(A $PHIL)" $U/api/sales -d "${SALE%\}},\"override_reason\":\"  \"}")"
+check "pharmacist override succeeds"     "201" "$(code -X POST -H "$(A $PHIL)" $U/api/sales -d "${SALE%\}},\"override_reason\":\"prescriber confirmed\"}")"
+SID=$(j 'd["sale_id"]' < $BODY)
+check "override recorded on the receipt" "yes" "$(curl -s -H "$(A $PHIL)" $U/api/sales/$SID | j '"yes" if "prescriber confirmed" in d["safety_override"] else "no"')"
+
+# --- validation
+check "empty items rejected"             "400" "$(code -X POST -H "$(A $PHIL)" $U/api/sales -d '{"items":[]}')"
+check "negative qty rejected"            "400" "$(code -X POST -H "$(A $PHIL)" $U/api/sales -d '{"items":[{"medicine":"Paracetamol 500mg","qty":-3}]}')"
+check "unknown medicine rejected"        "400" "$(code -X POST -H "$(A $PHIL)" $U/api/sales -d '{"items":[{"medicine":"Nope","qty":1}]}')"
+check "Rx item without ref rejected"     "400" "$(code -X POST -H "$(A $PHIL)" $U/api/sales -d '{"items":[{"medicine":"Morphine 10mg","qty":1}],"customer_id":2}')"
+check "SQL-ish input is just text"       "201" "$(code -X POST -H "$(A $PHIL)" $U/api/customers -d '{"name":"Robert\"); DROP TABLE customers;--"}')"
+check "customers table still there"      "200" "$(code -H "$(A $PHIL)" $U/api/customers)"
+
+# --- branches
+check "ELD staff cannot read a MAIN sale" "403" "$(code -H "$(A $ESTHER)" $U/api/sales/$SID)"
+check "admin may read any branch's sale"  "200" "$(code -H "$(A $GRACE)" -H 'X-Branch: MAIN' $U/api/sales/$SID)"
+check "phil cannot pick another branch"   "403" "$(code -H "$(A $PHIL)" -H 'X-Branch: ELD' $U/api/medicines)"
+check "admin must choose (2 branches)"    "400" "$(code -H "$(A $GRACE)" $U/api/medicines)"
+check "admin with X-Branch works"         "200" "$(code -H "$(A $GRACE)" -H 'X-Branch: ELD' $U/api/medicines)"
+
+# --- per-branch reorder levels reach the API
+"$BIN" --db "$DB" --user grace --pin admin-pin-1 --branch ELD medicine reorder "Paracetamol 500mg" --level 77 >/dev/null 2>&1
+check "ELD sees its own reorder level"   "77" "$(curl -s --max-time 8 -H "$(A $ESTHER)" "$U/api/medicines?q=Parac" | j 'd[0]["reorder_level"]')"
+check "MAIN still sees the default"      "20" "$(curl -s --max-time 8 -H "$(A $PHIL)" "$U/api/medicines?q=Parac" | j 'd[0]["reorder_level"]')"
+check "alerts carry the branch"          "ELD" "$(curl -s --max-time 8 -H "$(A $ESTHER)" $U/api/alerts | j 'd["low_stock"][0]["branch"]')"
+
+# --- returns
+check "pharmacist return"                "201" "$(code -X POST -H "$(A $PHIL)" $U/api/sales/$SID/returns -d '{"items":[{"medicine":"Amoxicillin 500mg","qty":1}],"reason":"test"}')"
+check "cannot over-return"               "400" "$(code -X POST -H "$(A $PHIL)" $U/api/sales/$SID/returns -d '{"items":[{"medicine":"Amoxicillin 500mg","qty":1}],"reason":"again"}')"
+
+# --- session lifecycle
+check "logout"                           "200" "$(code -X POST -H "$(A $AMY)" $U/api/logout)"
+check "token dead after logout"          "401" "$(code -H "$(A $AMY)" $U/api/me)"
+AMY2=$(login amy amy-pin-1)
+check "deactivated account's session dies" "401" "$( (PHARMACY_USER=grace PHARMACY_PIN=admin-pin-1 "$BIN" --db "$DB" staff deactivate amy >/dev/null); code -H "$(A $AMY2)" $U/api/me)"
+check "deactivated account cannot log in" "401" "$(code -X POST $U/api/login -d '{"username":"amy","pin":"amy-pin-1"}')"
+
+# --- lockout through the web too
+for i in 1 2 3 4 5; do curl -s -o /dev/null -X POST $U/api/login -d '{"username":"esther","pin":"bad-pin-x"}'; done
+check "web logins lock the account"      "401" "$(code -X POST $U/api/login -d '{"username":"esther","pin":"esther-pin-1"}')"
+check "...with a lockout message"        "yes" "$(j '"yes" if "locked" in d["error"] else "no"' < $BODY)"
+
+echo; echo "API checks: passed=$pass failed=$fail"
+[ "$fail" -eq 0 ]

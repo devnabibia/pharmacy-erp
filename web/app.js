@@ -1,0 +1,308 @@
+'use strict';
+// All data is inserted with textContent/DOM APIs (never innerHTML), and the server sends a strict CSP.
+const root = document.getElementById('app');
+const S = {
+  token: sessionStorage.getItem('token'),
+  branch: sessionStorage.getItem('branch') || '',
+  me: null, tab: 'sell', cart: [], customers: [], medicines: [], timer: null,
+};
+const money = (c) => (c / 100).toFixed(2);
+const ROLE = { assistant: 0, pharmacist: 1, admin: 2 };
+const atLeast = (r) => S.me && ROLE[S.me.role] >= ROLE[r];
+
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'value') e.value = v;
+    else if (v === true) e.setAttribute(k, '');
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return e;
+}
+const note = (kind, text) => h('div', { class: 'note ' + kind }, text);
+
+async function api(method, path, body) {
+  const headers = {};
+  if (S.token) headers['Authorization'] = 'Bearer ' + S.token;
+  if (S.branch) headers['X-Branch'] = S.branch;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const res = await fetch('/api/' + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  let data = null;
+  try { data = await res.json(); } catch (_) { /* no body */ }
+  if (res.status === 401 && path !== 'login') { endLocal(); throw new Error('Please log in again.'); }
+  if (!res.ok) {
+    const err = new Error((data && data.error) || 'Error ' + res.status);
+    err.status = res.status; err.warnings = data && data.warnings;
+    throw err;
+  }
+  return data;
+}
+
+function endLocal() {
+  S.token = null; S.me = null; S.cart = [];
+  sessionStorage.removeItem('token');
+  showLogin();
+}
+
+// ---------- login ----------
+function showLogin(message) {
+  const user = h('input', { placeholder: 'Username', autocomplete: 'username', autofocus: true });
+  const pin = h('input', { placeholder: 'PIN', type: 'password', autocomplete: 'current-password' });
+  const out = h('div');
+  const go = async () => {
+    out.replaceChildren();
+    try {
+      const r = await api('POST', 'login', { username: user.value.trim(), pin: pin.value });
+      S.token = r.token; S.me = r.me; S.cart = [];
+      sessionStorage.setItem('token', r.token);
+      showApp();
+    } catch (e) { pin.value = ''; out.replaceChildren(note('bad', e.message)); }
+  };
+  pin.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  root.replaceChildren(h('div', { class: 'login card' },
+    h('h2', {}, 'Pharmacy sign in'), message ? note('warn', message) : null,
+    user, pin, h('button', { class: 'primary', onclick: go }, 'Sign in'), out));
+}
+
+// ---------- shell ----------
+const TABS = [['sell', 'Sell', 'assistant'], ['stock', 'Stock', 'assistant'], ['alerts', 'Alerts', 'assistant'],
+  ['customers', 'Customers', 'assistant'], ['sales', 'Sales', 'assistant'], ['report', 'Report', 'pharmacist']];
+
+function showApp() {
+  const nav = h('nav', {}, TABS.filter((t) => atLeast(t[2])).map(([id, label]) =>
+    h('button', { class: S.tab === id ? 'on' : '', onclick: () => { S.tab = id; showApp(); } }, label)));
+  const header = h('header', {}, h('strong', {}, 'Pharmacy'), nav, whoBox());
+  const main = h('main');
+  root.replaceChildren(header, main);
+  const views = { sell: viewSell, stock: viewStock, alerts: viewAlerts, customers: viewCustomers, sales: viewSales, report: viewReport };
+  if (S.me.role === 'admin' && !S.me.branch && S.me.branches.length > 1 && !S.branch) {
+    main.append(note('warn', 'Choose a branch (top right) to continue.'));
+    return;
+  }
+  views[S.tab](main).catch((e) => main.prepend(note('bad', e.message)));
+}
+
+function whoBox() {
+  const kids = [];
+  if (S.me.role === 'admin' && !S.me.branch && S.me.branches.length > 1) {
+    const sel = h('select', { onchange: () => { S.branch = sel.value; sessionStorage.setItem('branch', S.branch); S.cart = []; showApp(); } },
+      h('option', { value: '' }, 'Choose branch...'),
+      S.me.branches.map((b) => h('option', { value: b.code, selected: b.code === S.branch }, b.code + ' ' + b.name)));
+    kids.push(sel);
+  }
+  const where = S.me.branch || S.branch || '';
+  kids.push(h('span', {}, S.me.username + ' (' + S.me.role + ')' + (where ? ' at ' + where : '')));
+  kids.push(h('button', { onclick: async () => { try { await api('POST', 'logout'); } catch (_) { /* ignore */ } sessionStorage.removeItem('branch'); endLocal(); } }, 'Log out'));
+  return h('div', { class: 'who row' }, kids);
+}
+
+function table(headers, rows, opts = {}) {
+  return h('table', {},
+    h('thead', {}, h('tr', {}, headers.map((x, i) => h('th', { class: (opts.num || []).includes(i) ? 'num' : '' }, x)))),
+    h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colspan: headers.length, class: 'muted' }, 'Nothing to show'))));
+}
+const tr = (cells, onclick, nums = []) => h('tr', onclick ? { class: 'click', onclick } : {}, cells.map((c, i) => h('td', { class: nums.includes(i) ? 'num' : '' }, c)));
+
+// ---------- sell ----------
+async function viewSell(main) {
+  const [meds, customers] = await Promise.all([api('GET', 'medicines'), api('GET', 'customers')]);
+  S.medicines = meds; S.customers = customers;
+  const search = h('input', { placeholder: 'Search medicines...', oninput: () => drawList() });
+  const list = h('div', { class: 'scroll' });
+  const cartBox = h('div');
+  const warnBox = h('div');
+  const msg = h('div');
+  const cust = h('select', { onchange: () => { scheduleCheck(); } },
+    h('option', { value: '' }, 'Walk-in (no customer)'),
+    customers.map((c) => h('option', { value: c.id }, '#' + c.id + ' ' + c.name)));
+  const rx = h('input', { placeholder: 'Prescription ref (if required)' });
+  let overrideBox = null;
+
+  function drawList() {
+    const q = search.value.trim().toLowerCase();
+    const shown = meds.filter((m) => !q || (m.name + ' ' + (m.generic || '') + ' ' + (m.category || '')).toLowerCase().includes(q));
+    list.replaceChildren(table(['Medicine', 'Price', 'Stock', ''], shown.slice(0, 200).map((m) =>
+      h('tr', { class: 'click', onclick: () => addToCart(m) },
+        h('td', {}, m.name, ' ', m.type !== 'otc' ? h('span', { class: 'tag ' + m.type }, m.type === 'rx' ? 'Rx' : 'Controlled') : null,
+          m.generic ? h('div', { class: 'muted' }, m.generic) : null),
+        h('td', { class: 'num' }, money(m.price_cents)), h('td', { class: 'num' }, m.stock), h('td', {}, '+'))), { num: [1, 2] }));
+  }
+  function addToCart(m) {
+    const line = S.cart.find((l) => l.name === m.name);
+    if (line) line.qty += 1; else S.cart.push({ name: m.name, qty: 1, price: m.price_cents, type: m.type });
+    drawCart(); scheduleCheck();
+  }
+  function items() { return S.cart.map((l) => ({ medicine: l.name, qty: l.qty })); }
+  function drawCart() {
+    const total = S.cart.reduce((a, l) => a + l.qty * l.price, 0);
+    const rows = S.cart.map((l, i) => h('tr', {},
+      h('td', {}, l.name),
+      h('td', {}, h('input', { type: 'number', min: '1', value: l.qty, oninput: (e) => { l.qty = Math.max(1, parseInt(e.target.value, 10) || 1); drawTotal(); scheduleCheck(); } })),
+      h('td', { class: 'num' }, money(l.price)),
+      h('td', {}, h('button', { class: 'danger', onclick: () => { S.cart.splice(i, 1); drawCart(); scheduleCheck(); } }, 'x'))));
+    cartBox.replaceChildren(table(['Item', 'Qty', 'Price', ''], rows, { num: [2] }), h('p', { class: 'row' }, h('strong', {}, 'Total ', h('span', { id: 'total' }, money(total)))));
+  }
+  function drawTotal() { const t = document.getElementById('total'); if (t) t.textContent = money(S.cart.reduce((a, l) => a + l.qty * l.price, 0)); }
+  function showWarnings(ws, canOverride) {
+    const typed = overrideBox ? overrideBox.value : '';
+    warnBox.replaceChildren();
+    overrideBox = null;
+    if (!ws || !ws.length) return;
+    warnBox.append(h('div', { class: 'note bad' }, h('strong', {}, 'Safety warnings'),
+      h('ul', { class: 'warnlist' }, ws.map((w) => h('li', {}, w.message)))));
+    if (canOverride) {
+      overrideBox = h('input', { placeholder: 'Pharmacist: reason for overriding', size: 40, value: typed });
+      warnBox.append(h('div', { class: 'row' }, overrideBox, h('button', { class: 'danger', onclick: () => sell(true) }, 'Override and sell')));
+    }
+  }
+  function scheduleCheck() {
+    clearTimeout(S.timer);
+    if (!S.cart.length) { warnBox.replaceChildren(); return; }
+    S.timer = setTimeout(async () => {
+      try {
+        const r = await api('POST', 'sales/check', { items: items(), customer_id: cust.value ? Number(cust.value) : null });
+        showWarnings(r.warnings, false);
+      } catch (e) { warnBox.replaceChildren(note('bad', e.message)); }
+    }, 250);
+  }
+  async function sell(override) {
+    msg.replaceChildren();
+    if (!S.cart.length) { msg.append(note('warn', 'The cart is empty.')); return; }
+    const body = { items: items(), customer_id: cust.value ? Number(cust.value) : null, rx: rx.value.trim() || null };
+    if (override) body.override_reason = overrideBox ? overrideBox.value.trim() : '';
+    try {
+      const r = await api('POST', 'sales', body);
+      S.cart = []; rx.value = ''; warnBox.replaceChildren();
+      drawCart();
+      msg.replaceChildren(note('good', 'Sale #' + r.sale_id + ' recorded. Total ' + money(r.total_cents) + '.'), receiptView(r));
+      api('GET', 'medicines').then((m) => { meds.length = 0; meds.push(...m); drawList(); }).catch(() => {});
+    } catch (e) {
+      if (e.status === 409) { showWarnings(e.warnings, atLeast('pharmacist')); msg.replaceChildren(note('warn', atLeast('pharmacist') ? 'Review the warnings. You can override with a reason.' : 'A pharmacist must review these warnings.')); }
+      else msg.replaceChildren(note('bad', e.message));
+    }
+  }
+  main.append(h('div', { class: 'grid' },
+    h('div', { class: 'card' }, h('h2', {}, 'Medicines'), search, list),
+    h('div', { class: 'card' }, h('h2', {}, 'Sale'), h('div', { class: 'row' }, cust, rx), cartBox, warnBox,
+      h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => sell(false) }, 'Complete sale')), msg)));
+  drawList(); drawCart();
+}
+
+function receiptView(r) {
+  return h('div', { class: 'card' },
+    h('h2', {}, 'Receipt #' + r.sale_id), h('div', { class: 'muted' }, r.date + ' - ' + r.branch + (r.served_by ? ' - served by ' + r.served_by : '')),
+    r.customer ? h('div', {}, 'Customer: ' + r.customer) : null,
+    r.prescription_ref ? h('div', {}, 'Prescription: ' + r.prescription_ref) : null,
+    r.safety_override ? note('warn', 'Safety override: ' + r.safety_override) : null,
+    table(['Item', 'Qty', 'Price', 'Total'], r.lines.map((l) => tr([l.medicine, l.quantity, money(l.unit_price_cents), money(l.quantity * l.unit_price_cents)], null, [1, 2, 3])), { num: [1, 2, 3] }),
+    h('p', {}, h('strong', {}, 'TOTAL ' + money(r.total_cents))));
+}
+
+// ---------- stock / alerts ----------
+async function viewStock(main) {
+  const rows = await api('GET', 'stock');
+  main.append(h('div', { class: 'card' }, h('h2', {}, 'Stock by batch'),
+    table(['Medicine', 'Batch', 'Expiry', 'Qty'], rows.map((b) => tr([b.medicine, b.batch, b.expiry + (b.expired ? '  EXPIRED' : ''), b.quantity], null, [3])), { num: [3] })));
+}
+async function viewAlerts(main) {
+  const a = await api('GET', 'alerts');
+  const ex = (v) => table(['Medicine', 'Batch', 'Expiry', 'Qty'], v.map((e) => tr([e.medicine, e.batch, e.expiry, e.quantity], null, [3])), { num: [3] });
+  main.append(
+    h('div', { class: 'card' }, h('h2', {}, 'Low stock'), table(['Medicine', 'In stock', 'Reorder at'], a.low_stock.map((l) => tr([l.medicine, l.in_stock, l.reorder_level], null, [1, 2])), { num: [1, 2] })),
+    h('div', { class: 'card' }, h('h2', {}, 'Expiring within ' + a.days + ' days'), ex(a.expiring)),
+    h('div', { class: 'card' }, h('h2', {}, 'Already expired: remove from shelves'), ex(a.expired)));
+}
+
+// ---------- customers ----------
+async function viewCustomers(main) {
+  const custs = await api('GET', 'customers');
+  const detail = h('div');
+  const name = h('input', { placeholder: 'Name' }), phone = h('input', { placeholder: 'Phone' });
+  const msg = h('div');
+  const add = async () => {
+    msg.replaceChildren();
+    try { await api('POST', 'customers', { name: name.value, phone: phone.value }); showApp(); }
+    catch (e) { msg.replaceChildren(note('bad', e.message)); }
+  };
+  main.append(h('div', { class: 'grid' },
+    h('div', {}, h('div', { class: 'card' }, h('h2', {}, 'Add customer'), h('div', { class: 'row' }, name, phone, h('button', { class: 'primary', onclick: add }, 'Add')), msg),
+      h('div', { class: 'card' }, h('h2', {}, 'Customers'), h('div', { class: 'scroll' },
+        table(['#', 'Name', 'Phone'], custs.map((c) => tr([c.id, c.name, c.phone || ''], () => showAllergies(c, detail)))))),
+    ), detail));
+}
+async function showAllergies(c, box) {
+  if (!atLeast('pharmacist')) { box.replaceChildren(note('warn', 'Allergy records are visible to pharmacists.')); return; }
+  const render = async () => {
+    const list = await api('GET', 'customers/' + c.id + '/allergies');
+    const sub = h('input', { placeholder: 'Substance (e.g. penicillin)' }), nt = h('input', { placeholder: 'Note' });
+    const msg = h('div');
+    box.replaceChildren(h('div', { class: 'card' }, h('h2', {}, 'Allergies: ' + c.name),
+      table(['Substance', 'Note', ''], list.map((a) => h('tr', {}, h('td', {}, a.substance), h('td', {}, a.note || ''),
+        h('td', {}, h('button', { class: 'danger', onclick: async () => { try { await api('DELETE', 'customers/' + c.id + '/allergies/' + encodeURIComponent(a.substance)); render(); } catch (e) { msg.replaceChildren(note('bad', e.message)); } } }, 'Remove'))))),
+      h('div', { class: 'row' }, sub, nt, h('button', { class: 'primary', onclick: async () => { try { await api('POST', 'customers/' + c.id + '/allergies', { substance: sub.value, note: nt.value }); render(); } catch (e) { msg.replaceChildren(note('bad', e.message)); } } }, 'Record')), msg));
+  };
+  try { await render(); } catch (e) { box.replaceChildren(note('bad', e.message)); }
+}
+
+// ---------- sales & returns ----------
+async function viewSales(main) {
+  const date = h('input', { type: 'date', value: S.me.today, onchange: () => load() });
+  const list = h('div'), detail = h('div');
+  async function load() {
+    detail.replaceChildren();
+    const rows = await api('GET', 'sales?date=' + encodeURIComponent(date.value));
+    list.replaceChildren(table(['#', 'Date', 'Customer', 'Total', 'Staff'], rows.map((s) => tr([s.id, s.date, s.customer || 'walk-in', money(s.total_cents), s.staff || ''], () => open(s.id), [3])), { num: [3] }));
+  }
+  async function open(id) {
+    const r = await api('GET', 'sales/' + id);
+    const kids = [receiptView(r)];
+    if (atLeast('pharmacist')) {
+      const qtys = r.lines.map((l) => h('input', { type: 'number', min: '0', max: l.quantity, value: 0 }));
+      const reason = h('input', { placeholder: 'Reason for return', size: 30 });
+      const restock = h('input', { type: 'checkbox' });
+      const msg = h('div');
+      kids.push(h('div', { class: 'card' }, h('h2', {}, 'Return items'),
+        table(['Item', 'Return qty'], r.lines.map((l, i) => h('tr', {}, h('td', {}, l.medicine + ' (sold ' + l.quantity + ')'), h('td', {}, qtys[i])))),
+        h('div', { class: 'row' }, reason, h('label', {}, restock, ' Put back on shelf (sealed, unexpired only)')),
+        h('button', { class: 'primary', onclick: async () => {
+          const items = r.lines.map((l, i) => ({ medicine: l.medicine, qty: parseInt(qtys[i].value, 10) || 0 })).filter((x) => x.qty > 0);
+          try {
+            const out = await api('POST', 'sales/' + id + '/returns', { items, reason: reason.value, restock: restock.checked });
+            msg.replaceChildren(note('good', 'Refund ' + money(out.refund_cents) + (out.restocked ? ' (restocked)' : ' (not restocked)')));
+          } catch (e) { msg.replaceChildren(note('bad', e.message)); }
+        } }, 'Refund'), msg));
+    }
+    detail.replaceChildren(...kids);
+  }
+  main.append(h('div', { class: 'card' }, h('h2', {}, 'Sales on'), date, list), detail);
+  await load();
+}
+
+// ---------- report ----------
+async function viewReport(main) {
+  const date = h('input', { type: 'date', value: S.me.today, onchange: () => load() });
+  const out = h('div');
+  const kpi = (label, v) => h('div', { class: 'kpi' }, h('span', { class: 'muted' }, label), h('b', {}, v));
+  async function load() {
+    const r = await api('GET', 'report/daily?date=' + encodeURIComponent(date.value));
+    out.replaceChildren(h('div', { class: 'kpis' },
+      kpi('Sales', r.sales_count), kpi('Revenue', money(r.revenue_cents)), kpi('Refunds', money(r.refunds_cents)),
+      kpi('Net revenue', money(r.net_revenue_cents)), kpi('Cost of goods', money(r.cogs_cents)), kpi('Gross profit', money(r.gross_profit_cents)),
+      kpi('Write-offs', money(r.writeoff_cents)), kpi('Inventory value', money(r.inventory_value_cents))),
+      h('h2', {}, 'Top sellers'), table(['Medicine', 'Qty'], r.top_items.map((t) => tr([t.medicine, t.quantity], null, [1])), { num: [1] }));
+  }
+  main.append(h('div', { class: 'card' }, h('h2', {}, 'Daily report'), date, out));
+  await load();
+}
+
+// ---------- start ----------
+(async () => {
+  if (!S.token) return showLogin();
+  try { S.me = await api('GET', 'me'); showApp(); } catch (_) { showLogin(); }
+})();
