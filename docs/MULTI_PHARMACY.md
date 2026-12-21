@@ -20,7 +20,7 @@ The current feature branch includes:
 - tenant provisioning helper that creates a fresh pharmacy database and its first admin
 - CLI control-plane commands to initialise the registry, provision pharmacies, list accounts, suspend/reactivate/cancel accounts, and update plan metadata
 - active-tenant path resolution and suspension checks
-- unit tests for slug validation, duplicate registration, independent database files, provisioning and suspended accounts
+- unit tests for slug validation, duplicate registration, independent database files, provisioning, suspended accounts, inventory isolation, and tenant-bound session lookup
 - CI workflow for Rust tests
 
 The CLI control-plane is an operator tool, not a public signup endpoint. Example commands (use a dedicated registry path with `--db`):
