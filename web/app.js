@@ -77,7 +77,7 @@ function showLogin(message) {
 
 // ---------- shell ----------
 const TABS = [['sell', 'Sell', 'assistant'], ['stock', 'Stock', 'assistant'], ['alerts', 'Alerts', 'assistant'],
-  ['customers', 'Customers', 'assistant'], ['sales', 'Sales', 'assistant'], ['report', 'Report', 'pharmacist']];
+  ['customers', 'Customers', 'assistant'], ['sales', 'Sales', 'assistant'], ['report', 'Report', 'pharmacist'], ['staff', 'Staff', 'admin']];
 
 function showApp() {
   const nav = h('nav', {}, TABS.filter((t) => atLeast(t[2])).map(([id, label]) =>
@@ -85,7 +85,7 @@ function showApp() {
   const header = h('header', {}, h('strong', {}, 'Pharmacy'), nav, whoBox());
   const main = h('main');
   root.replaceChildren(header, main);
-  const views = { sell: viewSell, stock: viewStock, alerts: viewAlerts, customers: viewCustomers, sales: viewSales, report: viewReport };
+  const views = { sell: viewSell, stock: viewStock, alerts: viewAlerts, customers: viewCustomers, sales: viewSales, report: viewReport, staff: viewStaff };
   if (S.me.role === 'admin' && !S.me.branch && S.me.branches.length > 1 && !S.branch) {
     main.append(note('warn', 'Choose a branch (top right) to continue.'));
     return;
@@ -286,6 +286,35 @@ async function viewSales(main) {
     detail.replaceChildren(...kids);
   }
   main.append(h('div', { class: 'card' }, h('h2', {}, 'Sales on'), date, list), detail);
+  await load();
+}
+
+// ---------- staff administration ----------
+async function viewStaff(main) {
+  const msg = h('div');
+  const list = h('div');
+  async function load() {
+    const people = await api('GET', 'staff');
+    list.replaceChildren(table(['Username', 'Name', 'Role', 'Branch', 'Status', 'PIN recovery'], people.map((person) => {
+      const pin = h('input', { type: 'password', placeholder: 'New temporary PIN', autocomplete: 'new-password', minlength: '6', maxlength: '256' });
+      const button = h('button', { class: 'secondary', onclick: async () => {
+        if (pin.value.length < 6) { msg.replaceChildren(note('bad', 'PIN must be at least 6 characters.')); return; }
+        if (!window.confirm('Reset the PIN for ' + person.username + '? Their existing sessions will be ended.')) return;
+        button.disabled = true;
+        try {
+          await api('POST', 'staff/' + encodeURIComponent(person.username) + '/pin', { new_pin: pin.value });
+          pin.value = '';
+          msg.replaceChildren(note('good', 'PIN reset for ' + person.username + '. Deliver the new PIN securely.'));
+          if (person.username.toLowerCase() === S.me.username.toLowerCase()) {
+            setTimeout(() => endLocal(), 0);
+          }
+        } catch (error) { msg.replaceChildren(note('bad', error.message)); }
+        finally { button.disabled = false; }
+      } }, 'Reset PIN');
+      return tr([person.username, person.full_name, person.role, person.branch || 'Any', person.active ? (person.locked_until > 0 ? 'Active / lockout' : 'Active') : 'Disabled', h('div', { class: 'row' }, pin, button)]);
+    })));
+  }
+  main.append(h('div', { class: 'card' }, h('h2', {}, 'Staff accounts'), h('p', { class: 'muted' }, 'Only pharmacy admins can reset staff PINs. Verify the staff member’s identity before issuing a new temporary PIN. Resetting a PIN ends all their active sessions.'), list, msg));
   await load();
 }
 
