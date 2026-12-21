@@ -134,6 +134,14 @@ pub fn active_database_path(registry: &Connection, root: &Path, slug: &str) -> R
     Ok(resolved)
 }
 
+/// Open an active pharmacy database using the central registry.
+pub fn open_active_database(registry_path: &Path, root: &Path, slug: &str) -> Result<Connection> {
+    let registry = Connection::open(registry_path)
+        .with_context(|| format!("cannot open pharmacy registry {}", registry_path.display()))?;
+    let path = active_database_path(&registry, root, slug)?;
+    db::open(path.to_str().context("tenant database path is not valid UTF-8")?)
+}
+
 pub fn get_by_slug(conn: &Connection, slug: &str) -> Result<Option<Pharmacy>> {
     Ok(conn.query_row(
         "SELECT id, slug, name, database_file, status, plan FROM pharmacies WHERE slug = ?1 COLLATE NOCASE",
@@ -230,6 +238,28 @@ mod tests {
         assert!(staff::authenticate(&tenant_db, "owner1", "123456", 1).is_ok());
         assert!(get_by_slug(&registry, "second-pharmacy").unwrap().is_none());
         drop(tenant_db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn opening_a_tenant_database_keeps_pharmacy_data_separate() {
+        let dir = std::env::temp_dir().join(format!("pharmacy-tenant-isolation-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let registry_path = dir.join("registry.sqlite3");
+        let tenants = dir.join("tenants");
+        let registry = Connection::open(&registry_path).unwrap();
+        init(&registry).unwrap();
+        provision(&registry, &tenants, "alpha-pharmacy", "Alpha Pharmacy", "alpha", "Alpha Owner", "123456").unwrap();
+        provision(&registry, &tenants, "beta-pharmacy", "Beta Pharmacy", "beta", "Beta Owner", "654321").unwrap();
+        drop(registry);
+
+        let alpha = open_active_database(&registry_path, &tenants, "alpha-pharmacy").unwrap();
+        let beta = open_active_database(&registry_path, &tenants, "beta-pharmacy").unwrap();
+        assert!(staff::authenticate(&alpha, "beta", "654321", 1).is_err());
+        assert!(staff::authenticate(&beta, "alpha", "123456", 1).is_err());
+        drop(alpha);
+        drop(beta);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
