@@ -202,6 +202,9 @@ mod tests {
         assert_ne!(first.database_file, second.database_file);
         set_status(&conn, first.id, "suspended").unwrap();
         assert_eq!(get_by_slug(&conn, "nabibia-pharmacy").unwrap().unwrap().status, "suspended");
+        set_plan(&conn, second.id, "business").unwrap();
+        assert_eq!(get_by_slug(&conn, "town-chemist").unwrap().unwrap().plan, "business");
+        assert!(set_plan(&conn, second.id, "unlimited").is_err());
         assert_eq!(list(&conn).unwrap().len(), 2);
     }
 
