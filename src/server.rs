@@ -312,7 +312,7 @@ fn handle(conn: &mut Connection, cfg: &Config, hosts: &[String], mut req: Reques
         let url = req.url().to_string();
         let path = url.split('?').next().unwrap_or(&url);
         if path == "/control" || path.starts_with("/control/") {
-            dispatch(conn, hosts, &mut req, &ctx, Some("/control"), cfg.registry_path.as_deref())
+            dispatch(conn, hosts, &mut req, &ctx, Some("/control"), cfg.registry_path.as_deref(), cfg.tenant_root.as_deref())
         } else {
         let mut parts = path.split('/').filter(|p| !p.is_empty());
         match (parts.next(), parts.next()) {
@@ -322,7 +322,7 @@ fn handle(conn: &mut Connection, cfg: &Config, hosts: &[String], mut req: Reques
                     Ok(mut tenant_conn) => {
                         let _ = tenant_conn.execute_batch("PRAGMA foreign_keys = ON;");
                         let _ = tenant_conn.busy_timeout(Duration::from_secs(5));
-                        dispatch(&mut tenant_conn, hosts, &mut req, &ctx, Some(&prefix), None)
+                        dispatch(&mut tenant_conn, hosts, &mut req, &ctx, Some(&prefix), None, None)
                     }
                     Err(e) => { eprintln!("tenant request denied: {e:#}"); Err(ApiError::new(404, "pharmacy unavailable or inactive")) },
                 }
@@ -331,7 +331,7 @@ fn handle(conn: &mut Connection, cfg: &Config, hosts: &[String], mut req: Reques
         }
         }
     } else {
-        dispatch(conn, hosts, &mut req, &ctx, None, None)
+        dispatch(conn, hosts, &mut req, &ctx, None, None, None)
     };
     let reply = result.unwrap_or_else(ApiError::into_reply);
 
@@ -358,7 +358,7 @@ fn handle(conn: &mut Connection, cfg: &Config, hosts: &[String], mut req: Reques
     let _ = req.respond(resp);
 }
 
-fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ctx, prefix: Option<&str>, registry_path: Option<&str>) -> Result<Reply, ApiError> {
+fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ctx, prefix: Option<&str>, registry_path: Option<&str>, tenant_root: Option<&str>) -> Result<Reply, ApiError> {
     let method = req.method().clone();
     let url = req.url().to_string();
     let (raw_path, query) = url.split_once('?').unwrap_or((url.as_str(), ""));
@@ -419,6 +419,19 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
             return ok(Value::Array(rows.into_iter().map(|p| json!({
                 "id": p.id, "slug": p.slug, "name": p.name, "status": p.status, "plan": p.plan
             })).collect()));
+        }
+        if method == Method::Post && segs.len() == 2 && segs[1] == "provision" {
+            let root = tenant_root.ok_or_else(|| ApiError::new(500, "tenant storage is not configured"))?;
+            let body = read_json(req)?;
+            let slug = text_field(&body, "slug", 40)?.ok_or_else(|| ApiError::bad("pharmacy URL slug is required"))?;
+            let name = text_field(&body, "name", 120)?.ok_or_else(|| ApiError::bad("pharmacy name is required"))?;
+            let admin_username = text_field(&body, "admin_username", 32)?.ok_or_else(|| ApiError::bad("first admin username is required"))?;
+            let admin_name = text_field(&body, "admin_name", 120)?.ok_or_else(|| ApiError::bad("first admin full name is required"))?;
+            let admin_pin = text_field(&body, "admin_pin", 256)?.ok_or_else(|| ApiError::bad("first admin PIN is required"))?;
+            let pharmacy = tenant::provision(&registry_conn, std::path::Path::new(root), &slug, &name, &admin_username, &admin_name, &admin_pin)
+                .map_err(ApiError::from)?;
+            audit(conn, ctx, &me, "tenant.provision", &format!("provisioned pharmacy {} ({})", pharmacy.name, pharmacy.slug));
+            return created(json!({"ok": true, "slug": pharmacy.slug, "name": pharmacy.name, "status": pharmacy.status, "plan": pharmacy.plan}));
         }
         if method == Method::Post && segs.len() == 3 && segs[2] == "status" {
             let body = read_json(req)?;
