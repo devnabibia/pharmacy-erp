@@ -22,8 +22,11 @@ The current feature branch includes:
 - active-tenant path resolution and suspension checks
 - unit tests for slug validation, duplicate registration, independent database files, provisioning, suspended accounts, inventory isolation, and tenant-bound session lookup
 - CI workflow for Rust tests
+- optional tenant-aware web routing: `--registry` and `--tenant-root` resolve `/p/{slug}/` requests to that pharmacy's isolated database for every request
+- tenant-specific browser token and branch storage, with API calls scoped to the pharmacy URL
+- relative static asset paths so the web app loads below `/p/{slug}/`
 
-The CLI control-plane is an operator tool, not a public signup endpoint. Example commands (use a dedicated registry path with `--db`):
+The CLI control-plane is an operator tool, not a public signup endpoint. Example commands (PowerShell):
 
 ```sh
 pharmacy --db ./registry.sqlite3 tenant init
@@ -36,7 +39,16 @@ pharmacy --db ./registry.sqlite3 tenant status green-pharmacy active
 pharmacy --db ./registry.sqlite3 tenant plan green-pharmacy starter
 ```
 
-Keep the registry database and tenant directory private to the operator. Never expose these commands or their registry path to an untrusted user. This is a foundation, not a completed multi-tenant web product. The existing web server still opens one configured database and has not yet been changed to resolve tenant slugs per request. Public pharmacy signup, tenant-specific login routing, Super Admin screens, billing/subscription enforcement, password/PIN recovery and migration of the existing demo are still outstanding.
+Keep the registry database and tenant directory private to the operator. Never expose these commands or their registry path to an untrusted user. To serve tenant URLs, create a separate operator database and admin, then start the server with both tenant options:
+
+```powershell
+pharmacy --db .\operator.sqlite3 staff add operator --name "Nabibia Operator" --role admin --new-pin "use-a-unique-long-pin"
+pharmacy --db .\operator.sqlite3 serve --bind 0.0.0.0:8080 --allow-remote --registry .\registry.sqlite3 --tenant-root .\tenants
+```
+
+A pharmacy provisioned as `green-pharmacy` opens at `http://localhost:8080/p/green-pharmacy/` (keep the trailing slash so relative assets resolve correctly). Every request resolves the active registry record and opens that tenant's database; login and session lookup therefore occur only inside that pharmacy database. The legacy single-database route remains available when tenant options are omitted.
+
+This is not yet a complete commercial SaaS release. Public self-service signup, Super Admin web screens, payment collection and automatic subscription enforcement, PIN recovery, tenant-level rate limits, production hosting with durable storage, and migration of the current demo remain outstanding. The tenant server currently opens the tenant database for each request; production load testing and connection-pool tuning are required.
 
 ## Production requirements
 
