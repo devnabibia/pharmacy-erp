@@ -18,11 +18,23 @@ The current feature branch includes:
 - a provisioning helper that creates each tenant's SQLite database and initial administrator
 - active-tenant database path resolution that rejects suspended accounts and paths outside the tenant directory
 - tenant provisioning helper that creates a fresh pharmacy database and its first admin
+- CLI control-plane commands to initialise the registry, provision pharmacies, list accounts, suspend/reactivate/cancel accounts, and update plan metadata
 - active-tenant path resolution and suspension checks
 - unit tests for slug validation, duplicate registration, independent database files, provisioning and suspended accounts
 - CI workflow for Rust tests
 
-This is a foundation, not a completed multi-tenant web product. The existing web server still opens one configured database and has not yet been changed to resolve tenant slugs per request. Public pharmacy signup, tenant-specific login routing, Super Admin screens, billing/subscription enforcement, password/PIN recovery and migration of the existing demo are still outstanding.
+The CLI control-plane is an operator tool, not a public signup endpoint. Example commands (use a dedicated registry path with `--db`):
+
+```sh
+pharmacy --db ./registry.sqlite3 tenant init
+pharmacy --db ./registry.sqlite3 tenant provision green-pharmacy --name "Green Pharmacy" --root ./tenants --admin-username owner --admin-name "Pharmacy Owner" --admin-pin 123456
+pharmacy --db ./registry.sqlite3 tenant list
+pharmacy --db ./registry.sqlite3 tenant status green-pharmacy suspended
+pharmacy --db ./registry.sqlite3 tenant status green-pharmacy active
+pharmacy --db ./registry.sqlite3 tenant plan green-pharmacy starter
+```
+
+Keep the registry database and tenant directory private to the operator. Never expose these commands or their registry path to an untrusted user. This is a foundation, not a completed multi-tenant web product. The existing web server still opens one configured database and has not yet been changed to resolve tenant slugs per request. Public pharmacy signup, tenant-specific login routing, Super Admin screens, billing/subscription enforcement, password/PIN recovery and migration of the existing demo are still outstanding.
 
 ## Production requirements
 
