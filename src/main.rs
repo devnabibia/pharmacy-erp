@@ -849,6 +849,8 @@ fn main() -> Result<()> {
     let mut detail = String::new();
 
     match cli.cmd {
+        // Tenant commands are handled above, before opening a pharmacy database.
+        Cmd::Tenant(_) => unreachable!("tenant commands return before pharmacy login"),
         Cmd::Serve { bind, allow_remote, allowed_hosts, workers } => {
             if who.is_none() {
                 bail!("create an admin account first (`staff add <name> --name ... --role admin`): the web interface requires logins");
