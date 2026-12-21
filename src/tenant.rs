@@ -300,6 +300,7 @@ mod tests {
         assert!(dest.join("registry.sqlite3").is_file());
         assert!(dest.join("green-pharmacy.sqlite3").is_file());
         assert!(backup_all(&registry, &registry_path, &root, &dest).is_err(), "must not overwrite existing backups");
+        drop(registry);
         let _ = fs::remove_dir_all(&base);
     }
 
