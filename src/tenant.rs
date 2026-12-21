@@ -263,6 +263,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn pharmacy_inventory_is_isolated_between_tenant_databases() {
+        let dir = std::env::temp_dir().join(format!("pharmacy-tenant-inventory-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let registry_path = dir.join("registry.sqlite3");
+        let tenants = dir.join("tenants");
+        let registry = Connection::open(&registry_path).unwrap();
+        init(&registry).unwrap();
+        provision(&registry, &tenants, "alpha-store", "Alpha Store", "alpha", "Alpha Owner", "123456").unwrap();
+        provision(&registry, &tenants, "beta-store", "Beta Store", "beta", "Beta Owner", "654321").unwrap();
+        drop(registry);
+
+        let alpha = open_active_database(&registry_path, &tenants, "alpha-store").unwrap();
+        let beta = open_active_database(&registry_path, &tenants, "beta-store").unwrap();
+        db::add_medicine(&alpha, "Paracetamol", None, None, 100, 5, false, false).unwrap();
+        assert_eq!(db::list_medicines(&alpha, None, None, chrono::Local::now().date_naive()).unwrap().len(), 1);
+        assert_eq!(db::list_medicines(&beta, None, None, chrono::Local::now().date_naive()).unwrap().len(), 0);
+        drop(alpha);
+        drop(beta);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[cfg(unix)]
     #[test]
     fn rejects_tenant_database_symlink_escape() {
