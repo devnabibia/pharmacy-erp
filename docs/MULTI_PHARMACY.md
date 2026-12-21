@@ -49,7 +49,7 @@ pharmacy --db .\operator.sqlite3 serve --bind 0.0.0.0:8080 --allow-remote --regi
 
 A pharmacy provisioned as `green-pharmacy` opens at `http://localhost:8080/p/green-pharmacy/` (keep the trailing slash so relative assets resolve correctly). Every request resolves the active registry record and opens that tenant's database; login and session lookup therefore occur only inside that pharmacy database. The legacy single-database route remains available when tenant options are omitted.
 
-This is not yet a complete commercial SaaS release. Public self-service signup, payment collection and automatic subscription enforcement, tenant-level rate limits, production hosting with durable storage, and migration of the current demo remain outstanding. Admin-assisted PIN reset is available; self-service email/phone recovery is not. The tenant server currently opens the tenant database for each request; production load testing and connection-pool tuning are required.
+This is not yet a complete commercial SaaS release. Public self-service signup, payment collection and automatic subscription enforcement, tenant-level rate limits, production hosting with durable storage, and migration of the current demo remain outstanding. Admin-assisted PIN reset is available; self-service email/phone recovery is not. Tenant backup and non-overwriting restore commands are implemented and covered by a round-trip test. The tenant server currently opens the tenant database for each request; production load testing and connection-pool tuning are required.
 
 ## Production requirements
 
@@ -107,6 +107,14 @@ The command:
 - creates private files on Unix systems
 
 A backup is not complete disaster recovery until it is copied off the application host, encrypted at rest and in transit, retained according to policy, and periodically restored into a separate test environment. Treat the files as highly sensitive: they contain patient/customer information and password/PIN hashes. Do not put backups in a public web directory or commit them to Git.
+
+Restore a backup set into **new** locations only (both target paths must not already exist; their parent directories must exist):
+
+```powershell
+pharmacy --db .\\registry.sqlite3 tenant restore --from D:\\pharmacy-backups\\backup-2026-12-21 --registry-out .\\restore-test\\registry.sqlite3 --root-out .\\restore-test\\tenants
+```
+
+The restore command verifies the source registry and every tenant database before copying, refuses to overwrite either destination, then verifies the restored SQLite files and audit chains. After restoring, test the tenant login and business workflows in an isolated environment before changing DNS or production traffic.
 
 ## Staff PIN reset
 
