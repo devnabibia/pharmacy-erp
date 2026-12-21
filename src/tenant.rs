@@ -246,6 +246,96 @@ pub fn backup_all(registry: &Connection, registry_path: &Path, root: &Path, dest
     result
 }
 
+/// Restore a previously verified backup set into new, non-existing destinations.
+/// Never merges into or overwrites an existing registry or tenant directory.
+pub fn restore_all(backup_dir: &Path, registry_destination: &Path, tenant_root_destination: &Path) -> Result<usize> {
+    use std::fs::OpenOptions;
+    let backup = backup_dir.canonicalize().context("backup directory does not exist")?;
+    let source_registry = backup.join("registry.sqlite3").canonicalize().context("backup set has no registry.sqlite3")?;
+    if !source_registry.starts_with(&backup) { bail!("registry backup resolves outside the backup directory"); }
+    let source_registry_conn = Connection::open(&source_registry)?;
+    let integrity: String = source_registry_conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+    if integrity != "ok" { bail!("registry backup failed integrity check: {integrity}"); }
+    let pharmacies = list(&source_registry_conn)?;
+
+    let registry_parent = registry_destination.parent().unwrap_or(Path::new("."));
+    let tenant_parent = tenant_root_destination.parent().unwrap_or(Path::new("."));
+    let registry_parent = registry_parent.canonicalize().context("registry destination parent must exist")?;
+    let tenant_parent = tenant_parent.canonicalize().context("tenant destination parent must exist")?;
+    let registry_dest = registry_parent.join(registry_destination.file_name().context("registry destination filename is required")?);
+    let tenant_dest = tenant_parent.join(tenant_root_destination.file_name().context("tenant directory name is required")?);
+    if registry_dest.exists() || tenant_dest.exists() { bail!("restore destinations must not already exist; refusing to overwrite data"); }
+    if registry_dest.starts_with(&tenant_dest) || tenant_dest.starts_with(&registry_dest) {
+        bail!("registry file and tenant directory destinations must be separate");
+    }
+    if registry_dest.starts_with(&backup) || tenant_dest.starts_with(&backup) || backup.starts_with(&tenant_dest) {
+        bail!("restore destinations and backup source must be separate");
+    }
+
+    // Validate every source file before creating either destination.
+    let mut sources = Vec::new();
+    for pharmacy in &pharmacies {
+        validate_slug(&pharmacy.slug)?;
+        let expected = database_file(&pharmacy.slug)?;
+        if pharmacy.database_file != expected { bail!("invalid database filename in backup registry for {}", pharmacy.slug); }
+        let source = backup.join(&expected).canonicalize()
+            .with_context(|| format!("backup database missing for {}", pharmacy.slug))?;
+        if !source.starts_with(&backup) { bail!("backup database for {} resolves outside backup directory", pharmacy.slug); }
+        let conn = Connection::open(&source)?;
+        let check: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+        if check != "ok" { bail!("backup database for {} failed integrity check: {check}", pharmacy.slug); }
+        let (_, broken) = staff::verify_audit(&conn)?;
+        if broken.is_some() { bail!("backup database for {} has a broken audit chain", pharmacy.slug); }
+        sources.push((pharmacy.slug.clone(), source));
+    }
+
+    let result = (|| -> Result<usize> {
+        fs::create_dir(&tenant_dest).context("cannot create restore tenant directory")?;
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        drop(opts.open(&registry_dest).context("cannot create restored registry file")?);
+        fs::copy(&source_registry, &registry_dest).context("cannot copy registry backup")?;
+
+        for (slug, source) in &sources {
+            let destination = tenant_dest.join(database_file(slug)?);
+            let mut opts = OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            drop(opts.open(&destination).with_context(|| format!("cannot create restored database for {slug}"))?);
+            fs::copy(source, &destination).with_context(|| format!("cannot restore pharmacy database for {slug}"))?;
+        }
+
+        let restored_registry = Connection::open(&registry_dest)?;
+        let restored_integrity: String = restored_registry.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+        if restored_integrity != "ok" { bail!("restored registry failed integrity check: {restored_integrity}"); }
+        for pharmacy in list(&restored_registry)? {
+            let path = tenant_dest.join(database_file(&pharmacy.slug)?);
+            let conn = Connection::open(path)?;
+            let check: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+            if check != "ok" { bail!("restored database for {} failed integrity check: {check}", pharmacy.slug); }
+            let (_, broken) = staff::verify_audit(&conn)?;
+            if broken.is_some() { bail!("restored database for {} has a broken audit chain", pharmacy.slug); }
+        }
+        Ok(sources.len())
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&registry_dest);
+        let _ = fs::remove_dir_all(&tenant_dest);
+    }
+    result
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
