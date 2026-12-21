@@ -282,6 +282,28 @@ mod tests {
     }
 
     #[test]
+    fn backup_all_copies_registry_and_every_tenant_and_verifies_audit() {
+        let base = std::env::temp_dir().join(format!("pharmacy-backup-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let root = base.join("tenants");
+        fs::create_dir_all(&root).unwrap();
+        let registry_path = base.join("registry.sqlite3");
+        let registry = Connection::open(&registry_path).unwrap();
+        init(&registry).unwrap();
+        provision(&registry, &root, "green-pharmacy", "Green Pharmacy", "owner", "Owner", "unique-pin-1").unwrap();
+        let dest = base.join("backup-set");
+        let result = backup_all(&registry, &registry_path, &root, &dest).unwrap();
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].0, "green-pharmacy");
+        assert!(result[0].1.audit_intact);
+        assert!(dest.join("registry.sqlite3").is_file());
+        assert!(dest.join("green-pharmacy.sqlite3").is_file());
+        assert!(backup_all(&registry, &registry_path, &root, &dest).is_err(), "must not overwrite existing backups");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn provisioning_creates_a_separate_database_with_its_own_admin() {
         let dir = std::env::temp_dir().join(format!("pharmacy-tenant-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
