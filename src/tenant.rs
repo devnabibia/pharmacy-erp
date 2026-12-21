@@ -189,6 +189,63 @@ pub fn list(conn: &Connection) -> Result<Vec<Pharmacy>> {
     rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
 }
 
+/// Back up the registry and every tenant (including suspended/cancelled tenants) into a new,
+/// private directory. The output directory must be outside both the tenant root and registry.
+pub fn backup_all(registry: &Connection, registry_path: &Path, root: &Path, destination: &Path) -> Result<Vec<(String, crate::export::BackupInfo)>> {
+    use std::fs::OpenOptions;
+    let root = root.canonicalize().context("tenant directory does not exist")?;
+    let registry_path = registry_path.canonicalize().context("cannot resolve registry database")?;
+    fs::create_dir(destination).with_context(|| format!("backup directory {} must not already exist", destination.display()))?;
+    let dest = destination.canonicalize().context("cannot resolve backup directory")?;
+    if dest.starts_with(&root) || root.starts_with(&dest) || dest == registry_path.parent().unwrap_or(Path::new("/")) {
+        let _ = fs::remove_dir(&dest);
+        bail!("backup directory must be separate from the tenant directory and registry location");
+    }
+
+    let result = (|| -> Result<Vec<(String, crate::export::BackupInfo)>> {
+        let registry_copy = dest.join("registry.sqlite3");
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        drop(opts.open(&registry_copy).context("cannot create registry backup file")?);
+        let registry_copy_str = registry_copy.to_str().context("backup path must be valid UTF-8")?;
+        registry.execute("VACUUM INTO ?1", [registry_copy_str]).context("could not back up registry")?;
+        let registry_check = Connection::open(&registry_copy)?;
+        let registry_integrity: String = registry_check.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
+        if registry_integrity != "ok" { bail!("registry backup failed integrity check: {registry_integrity}"); }
+        drop(registry_check);
+
+        let mut results = Vec::new();
+        for pharmacy in list(registry)? {
+            validate_slug(&pharmacy.slug)?;
+            let expected_file = database_file(&pharmacy.slug)?;
+            if pharmacy.database_file != expected_file {
+                bail!("registry database filename for {} does not match its validated slug", pharmacy.slug);
+            }
+            let source = root.join(&expected_file);
+            let resolved = source.canonicalize().with_context(|| format!("tenant database missing for {}", pharmacy.slug))?;
+            if !resolved.starts_with(&root) {
+                bail!("tenant database for {} resolves outside the tenant directory", pharmacy.slug);
+            }
+            let source_conn = Connection::open(&resolved).with_context(|| format!("cannot open tenant database for {}", pharmacy.slug))?;
+            let output = dest.join(format!("{}.sqlite3", pharmacy.slug));
+            let info = crate::export::backup(&source_conn, &output)
+                .with_context(|| format!("backup failed for pharmacy {}", pharmacy.slug))?;
+            results.push((pharmacy.slug, info));
+        }
+        Ok(results)
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&dest);
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
