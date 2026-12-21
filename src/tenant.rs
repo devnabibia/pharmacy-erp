@@ -391,6 +391,15 @@ mod tests {
         assert!(dest.join("green-pharmacy.sqlite3").is_file());
         assert!(backup_all(&registry, &registry_path, &root, &dest).is_err(), "must not overwrite existing backups");
         drop(registry);
+        let restored_registry_path = base.join("restored-registry.sqlite3");
+        let restored_root = base.join("restored-tenants");
+        assert_eq!(restore_all(&dest, &restored_registry_path, &restored_root).unwrap(), 1);
+        let restored_registry = Connection::open(&restored_registry_path).unwrap();
+        let restored_path = active_database_path(&restored_registry, &restored_root, "green-pharmacy").unwrap();
+        let restored_db = Connection::open(restored_path).unwrap();
+        assert!(staff::authenticate(&restored_db, "owner", "unique-pin-1", 10_000).is_ok());
+        drop(restored_db);
+        drop(restored_registry);
         let _ = fs::remove_dir_all(&base);
     }
 
