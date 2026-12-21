@@ -286,6 +286,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn web_sessions_are_isolated_between_pharmacies() {
+        let dir = std::env::temp_dir().join(format!("pharmacy-tenant-session-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let registry_path = dir.join("registry.sqlite3");
+        let tenants = dir.join("tenants");
+        let registry = Connection::open(&registry_path).unwrap();
+        init(&registry).unwrap();
+        provision(&registry, &tenants, "alpha-clinic", "Alpha Clinic", "alpha", "Alpha Owner", "123456").unwrap();
+        provision(&registry, &tenants, "beta-clinic", "Beta Clinic", "beta", "Beta Owner", "654321").unwrap();
+        drop(registry);
+
+        let alpha = open_active_database(&registry_path, &tenants, "alpha-clinic").unwrap();
+        let beta = open_active_database(&registry_path, &tenants, "beta-clinic").unwrap();
+        let owner = staff::authenticate(&alpha, "alpha", "123456", 1).unwrap();
+        let token = staff::create_session(&alpha, owner.id, 1).unwrap();
+
+        assert!(staff::lookup_session(&alpha, &token, 2).unwrap().is_some());
+        assert!(staff::lookup_session(&beta, &token, 2).unwrap().is_none());
+
+        drop(alpha);
+        drop(beta);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[cfg(unix)]
     #[test]
     fn rejects_tenant_database_symlink_escape() {
