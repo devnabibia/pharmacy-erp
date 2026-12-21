@@ -470,6 +470,18 @@ mod tests {
     }
 
     #[test]
+    fn administrator_pin_reset_invalidates_existing_sessions_and_replaces_pin() {
+        let c = conn();
+        let id = add_staff(&c, "owner", "Owner", Role::Admin, "old-pin-1", None).unwrap();
+        let token = create_session(&c, id, 1_000).unwrap();
+        assert!(lookup_session(&c, &token, 1_001).unwrap().is_some());
+        set_pin(&c, "owner", "new-pin-2").unwrap();
+        assert!(lookup_session(&c, &token, 1_002).unwrap().is_none());
+        assert!(authenticate(&c, "owner", "old-pin-1", 1_003).is_err());
+        assert!(authenticate(&c, "owner", "new-pin-2", 1_004).is_ok());
+    }
+
+    #[test]
     fn roles_are_ordered_and_require_works() {
         assert!(Role::Assistant < Role::Pharmacist && Role::Pharmacist < Role::Admin);
         let c = conn();

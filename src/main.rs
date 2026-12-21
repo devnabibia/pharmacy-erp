@@ -6,6 +6,7 @@ mod payables;
 mod safety;
 mod server;
 mod staff;
+mod tenant;
 
 use std::io::IsTerminal;
 
@@ -136,9 +137,43 @@ enum Cmd {
         allowed_hosts: Vec<String>,
         #[arg(long, default_value_t = 4)]
         workers: usize,
+        /// Enable isolated pharmacy URLs using the central registry.
+        #[arg(long, requires = "tenant_root")]
+        registry: Option<std::path::PathBuf>,
+        /// Directory holding the individual pharmacy databases.
+        #[arg(long, requires = "registry")]
+        tenant_root: Option<std::path::PathBuf>,
     },
     /// Show who you are logged in as
     Whoami,
+    /// Manage isolated pharmacy accounts (control-plane operation; no pharmacy login required).
+    #[command(subcommand)]
+    Tenant(TenantCmd),
+}
+
+#[derive(Subcommand)]
+enum TenantCmd {
+    /// Initialise the central pharmacy registry database.
+    Init,
+    /// Provision a pharmacy database and its first administrator.
+    Provision {
+        slug: String,
+        #[arg(long)] name: String,
+        #[arg(long)] root: std::path::PathBuf,
+        #[arg(long)] admin_username: String,
+        #[arg(long)] admin_name: String,
+        #[arg(long, env = "PHARMACY_ADMIN_PIN", hide_env_values = true)] admin_pin: Option<String>,
+    },
+    /// List registered pharmacies.
+    List,
+    /// Change a pharmacy account status.
+    Status { slug: String, #[arg(value_parser = ["active", "suspended", "cancelled"])] status: String },
+    /// Change a pharmacy subscription plan.
+    Plan { slug: String, #[arg(value_parser = ["trial", "starter", "business", "enterprise"])] plan: String },
+    /// Back up the registry and every pharmacy database into a new directory.
+    Backup { #[arg(long)] root: std::path::PathBuf, #[arg(long)] out: std::path::PathBuf },
+    /// Restore a backup set into new registry and tenant directory paths.
+    Restore { #[arg(long)] from: std::path::PathBuf, #[arg(long)] registry_out: std::path::PathBuf, #[arg(long)] root_out: std::path::PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -596,6 +631,7 @@ fn policy(cmd: &Cmd) -> (Role, &'static str, bool) {
         Cmd::Backup { .. } => (Admin, "backup", true),
         Cmd::Serve { .. } => (Admin, "server.start", false),
         Cmd::Whoami => (Assistant, "whoami", false),
+        Cmd::Tenant(_) => (Admin, "tenant.control", true), // handled before pharmacy login
     }
 }
 
@@ -772,6 +808,56 @@ fn main() -> Result<()> {
     let now = Local::now();
     let today = cli.today.unwrap_or_else(|| now.date_naive());
     let at = format!("{} {}", today, now.format("%H:%M:%S"));
+    // Tenant control-plane commands use the central registry and deliberately bypass
+    // pharmacy staff authentication. Protect the registry file and host access at OS level.
+    if let Cmd::Tenant(ref tenant_cmd) = cli.cmd {
+        let registry = rusqlite::Connection::open(&cli.db)
+            .with_context(|| format!("cannot open pharmacy registry {}", cli.db))?;
+        match tenant_cmd {
+            TenantCmd::Init => {
+                tenant::init(&registry)?;
+                println!("Pharmacy registry initialised: {}", cli.db);
+            }
+            TenantCmd::Provision { slug, name, root, admin_username, admin_name, admin_pin } => {
+                tenant::init(&registry)?;
+                let p = tenant::provision(&registry, root, slug, name, admin_username, admin_name, admin_pin.as_deref().context("set PHARMACY_ADMIN_PIN before provisioning")?)?;
+                println!("Provisioned {} ({})", p.name, p.slug);
+                println!("Database: {}", root.join(&p.database_file).display());
+                println!("Administrator: {}", admin_username);
+            }
+            TenantCmd::List => {
+                tenant::init(&registry)?;
+                for p in tenant::list(&registry)? {
+                    println!("{} | {} | {} | {} | {}", p.slug, p.name, p.status, p.plan, p.database_file);
+                }
+            }
+            TenantCmd::Status { slug, status } => {
+                let p = tenant::get_by_slug(&registry, slug)?.context("pharmacy account not found")?;
+                tenant::set_status(&registry, p.id, status)?;
+                println!("{} status updated to {}", p.slug, status);
+            }
+            TenantCmd::Plan { slug, plan } => {
+                let p = tenant::get_by_slug(&registry, slug)?.context("pharmacy account not found")?;
+                tenant::set_plan(&registry, p.id, plan)?;
+                println!("{} plan updated to {}", p.slug, plan);
+            }
+            TenantCmd::Backup { root, out } => {
+                let backups = tenant::backup_all(&registry, std::path::Path::new(&cli.db), root, out)?;
+                println!("Verified registry backup and {} pharmacy database backup(s).", backups.len());
+                for (slug, info) in backups {
+                    println!("{}: backup verified; {} audit entries; audit chain {}.", slug, info.audit_entries, if info.audit_intact { "intact" } else { "BROKEN" });
+                }
+                println!("Store the backup directory off the application host and test restoration before relying on it.");
+            }
+            TenantCmd::Restore { from, registry_out, root_out } => {
+                let restored = tenant::restore_all(from, registry_out, root_out)?;
+                println!("Restored registry and {} pharmacy database(s).", restored);
+                println!("Verify access and application behaviour before directing live traffic to the restored system.");
+            }
+        }
+        return Ok(());
+    }
+
     let mut conn = db::open(&cli.db)?;
 
     let actor = login(&conn, &cli, now.timestamp(), &at)?;
@@ -786,12 +872,22 @@ fn main() -> Result<()> {
     let mut detail = String::new();
 
     match cli.cmd {
-        Cmd::Serve { bind, allow_remote, allowed_hosts, workers } => {
+        // Tenant commands are handled above, before opening a pharmacy database.
+        Cmd::Tenant(_) => unreachable!("tenant commands return before pharmacy login"),
+        Cmd::Serve { bind, allow_remote, allowed_hosts, workers, registry, tenant_root } => {
             if who.is_none() {
                 bail!("create an admin account first (`staff add <name> --name ... --role admin`): the web interface requires logins");
             }
             staff::log(&conn, &at, who, None, "server.start", &format!("listening on {bind}"))?;
-            server::serve(server::Config { db_path: cli.db.clone(), bind, allow_remote, allowed_hosts, today: cli.today, workers })?;
+            if registry.is_some() != tenant_root.is_some() {
+                bail!("--registry and --tenant-root must be supplied together");
+            }
+            server::serve(server::Config {
+                db_path: cli.db.clone(),
+                registry_path: registry.map(|p| p.to_string_lossy().into_owned()),
+                tenant_root: tenant_root.map(|p| p.to_string_lossy().into_owned()),
+                bind, allow_remote, allowed_hosts, today: cli.today, workers
+            })?;
         }
         Cmd::Whoami => match who {
             Some(s) => {
