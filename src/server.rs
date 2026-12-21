@@ -34,6 +34,7 @@ const APP_JS: &str = include_str!("../web/app.js");
 const APP_CSS: &str = include_str!("../web/app.css");
 const CONTROL_INDEX: &str = include_str!("../web/control.html");
 const CONTROL_JS: &str = include_str!("../web/control.js");
+const CONTROL_CSS: &str = include_str!("../web/control.css");
 const MAX_BODY: usize = 1_000_000;
 
 pub struct Config {
@@ -321,7 +322,7 @@ fn handle(conn: &mut Connection, cfg: &Config, hosts: &[String], mut req: Reques
                     Ok(mut tenant_conn) => {
                         let _ = tenant_conn.execute_batch("PRAGMA foreign_keys = ON;");
                         let _ = tenant_conn.busy_timeout(Duration::from_secs(5));
-                        dispatch(&mut tenant_conn, hosts, &mut req, &ctx, Some(&prefix))
+                        dispatch(&mut tenant_conn, hosts, &mut req, &ctx, Some(&prefix), None)
                     }
                     Err(e) => { eprintln!("tenant request denied: {e:#}"); Err(ApiError::new(404, "pharmacy unavailable or inactive")) },
                 }
@@ -382,7 +383,7 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
         match path {
             "/" | "/index.html" if prefix == Some("/control") => return Ok(asset(CONTROL_INDEX, "text/html; charset=utf-8", true)),
             "/control.js" if prefix == Some("/control") => return Ok(asset(CONTROL_JS, "text/javascript; charset=utf-8", true)),
-            "/control.css" if prefix == Some("/control") => return Ok(asset(APP_CSS, "text/css; charset=utf-8", true)),
+            "/control.css" if prefix == Some("/control") => return Ok(asset(CONTROL_CSS, "text/css; charset=utf-8", true)),
             "/" | "/index.html" => return Ok(asset(INDEX, "text/html; charset=utf-8", true)),
             "/app.js" => return Ok(asset(APP_JS, "text/javascript; charset=utf-8", true)),
             "/app.css" => return Ok(asset(APP_CSS, "text/css; charset=utf-8", true)),
