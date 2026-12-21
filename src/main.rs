@@ -140,6 +140,30 @@ enum Cmd {
     },
     /// Show who you are logged in as
     Whoami,
+    /// Manage isolated pharmacy accounts (control-plane operation; no pharmacy login required).
+    #[command(subcommand)]
+    Tenant(TenantCmd),
+}
+
+#[derive(Subcommand)]
+enum TenantCmd {
+    /// Initialise the central pharmacy registry database.
+    Init,
+    /// Provision a pharmacy database and its first administrator.
+    Provision {
+        slug: String,
+        #[arg(long)] name: String,
+        #[arg(long)] root: std::path::PathBuf,
+        #[arg(long)] admin_username: String,
+        #[arg(long)] admin_name: String,
+        #[arg(long, env = "PHARMACY_ADMIN_PIN", hide_env_values = true)] admin_pin: String,
+    },
+    /// List registered pharmacies.
+    List,
+    /// Change a pharmacy account status.
+    Status { slug: String, #[arg(value_parser = ["active", "suspended", "cancelled"])] status: String },
+    /// Change a pharmacy subscription plan.
+    Plan { slug: String, #[arg(value_parser = ["trial", "starter", "business", "enterprise"])] plan: String },
 }
 
 #[derive(Subcommand)]
@@ -773,6 +797,43 @@ fn main() -> Result<()> {
     let now = Local::now();
     let today = cli.today.unwrap_or_else(|| now.date_naive());
     let at = format!("{} {}", today, now.format("%H:%M:%S"));
+    // Tenant control-plane commands use the central registry and deliberately bypass
+    // pharmacy staff authentication. Protect the registry file and host access at OS level.
+    if let Cmd::Tenant(ref tenant_cmd) = cli.cmd {
+        let registry = rusqlite::Connection::open(&cli.db)
+            .with_context(|| format!("cannot open pharmacy registry {}", cli.db))?;
+        match tenant_cmd {
+            TenantCmd::Init => {
+                tenant::init(&registry)?;
+                println!("Pharmacy registry initialised: {}", cli.db);
+            }
+            TenantCmd::Provision { slug, name, root, admin_username, admin_name, admin_pin } => {
+                tenant::init(&registry)?;
+                let p = tenant::provision(&registry, root, slug, name, admin_username, admin_name, admin_pin)?;
+                println!("Provisioned {} ({})", p.name, p.slug);
+                println!("Database: {}", root.join(&p.database_file).display());
+                println!("Administrator: {}", admin_username);
+            }
+            TenantCmd::List => {
+                tenant::init(&registry)?;
+                for p in tenant::list(&registry)? {
+                    println!("{} | {} | {} | {} | {}", p.slug, p.name, p.status, p.plan, p.database_file);
+                }
+            }
+            TenantCmd::Status { slug, status } => {
+                let p = tenant::get_by_slug(&registry, slug)?.context("pharmacy account not found")?;
+                tenant::set_status(&registry, p.id, status)?;
+                println!("{} status updated to {}", p.slug, status);
+            }
+            TenantCmd::Plan { slug, plan } => {
+                let p = tenant::get_by_slug(&registry, slug)?.context("pharmacy account not found")?;
+                tenant::set_plan(&registry, p.id, plan)?;
+                println!("{} plan updated to {}", p.slug, plan);
+            }
+        }
+        return Ok(());
+    }
+
     let mut conn = db::open(&cli.db)?;
 
     let actor = login(&conn, &cli, now.timestamp(), &at)?;
