@@ -80,6 +80,26 @@
       loginMessage.textContent = ""; setSignedIn(true); await loadTenants();
     } catch (error) { loginMessage.textContent = error.message; }
   });
+  byId("provision-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = event.currentTarget.querySelector("button[type=submit]");
+    button.disabled = true; actionMessage.textContent = "Creating pharmacy account…";
+    const payload = {
+      name:byId("new-name").value.trim(),
+      slug:byId("new-slug").value.trim(),
+      admin_username:byId("new-admin-username").value.trim(),
+      admin_name:byId("new-admin-name").value.trim(),
+      admin_pin:byId("new-admin-pin").value
+    };
+    try {
+      const result = await request("/tenants/provision",{method:"POST",body:JSON.stringify(payload)});
+      byId("new-admin-pin").value = "";
+      event.currentTarget.reset();
+      actionMessage.textContent = "Created " + result.name + ". Pharmacy URL: /p/" + result.slug + "/";
+      await loadTenants();
+    } catch (error) { actionMessage.textContent = error.message; }
+    finally { button.disabled = false; }
+  });
   byId("refresh").addEventListener("click", () => loadTenants().catch((e) => actionMessage.textContent = e.message));
   byId("sign-out").addEventListener("click", async () => {
     try { await request("/logout",{method:"POST"}); } catch (_) {}
