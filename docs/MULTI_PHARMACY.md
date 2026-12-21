@@ -73,13 +73,14 @@ Never use the current single-pharmacy demo database as the shared registry or ex
 When the server is started with both `--registry` and `--tenant-root`, the platform operator console is available at `/control/`. It authenticates against the separate operator database (not any pharmacy database). Sign in with an operator staff account whose role is `admin`.
 
 The console can:
+- provision a pharmacy with a unique URL slug, separate database and first administrator
 - list pharmacy names, slugs, account statuses and plan metadata
 - activate, suspend or cancel an account
 - change plan metadata between trial, starter, business and enterprise
 
 All tenant-management API calls require an authenticated operator admin session and write an audit event to the operator database. The browser stores only the short-lived bearer token in session storage; sign out ends the server-side session. Do not create ordinary pharmacy staff accounts in the operator database.
 
-The console changes status and plan metadata only. **It does not collect payments, enforce feature quotas, create public signups, or recover a pharmacy PIN.** Plan names are not a billing integration. Provision new pharmacies with the operator CLI after verifying the customer and setting up a unique first-admin PIN.
+The console changes status and plan metadata only. **It does not collect payments, enforce feature quotas, create public signups, or recover a pharmacy PIN.** Plan names are not a billing integration. Provision pharmacies from the console or operator CLI only after verifying the customer and setting up a unique first-admin PIN. The console does not provide a public signup form.
 
 Example operator startup:
 
