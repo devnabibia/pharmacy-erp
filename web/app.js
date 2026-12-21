@@ -311,7 +311,7 @@ async function viewStaff(main) {
         } catch (error) { msg.replaceChildren(note('bad', error.message)); }
         finally { button.disabled = false; }
       } }, 'Reset PIN');
-      return tr([person.username, person.full_name, person.role, person.branch || 'Any', person.active ? (person.locked_until > 0 ? 'Active / lockout' : 'Active') : 'Disabled', h('div', { class: 'row' }, pin, button)]);
+      return tr([person.username, person.full_name, person.role, person.branch || 'Any', person.active ? (person.locked_until > Math.floor(Date.now() / 1000) ? 'Locked' : 'Active') : 'Disabled', h('div', { class: 'row' }, pin, button)]);
     })));
   }
   main.append(h('div', { class: 'card' }, h('h2', {}, 'Staff accounts'), h('p', { class: 'muted' }, 'Only pharmacy admins can reset staff PINs. Verify the staff member’s identity before issuing a new temporary PIN. Resetting a PIN ends all their active sessions.'), list, msg));
