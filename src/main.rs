@@ -6,6 +6,7 @@ mod payables;
 mod safety;
 mod server;
 mod staff;
+mod tenant;
 
 use std::io::IsTerminal;
 
