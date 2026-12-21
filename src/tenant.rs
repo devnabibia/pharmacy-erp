@@ -4,6 +4,8 @@
 //! a separate SQLite database per tenant; never put patient or stock data here.
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
+use std::fs;
+use crate::{branches, db, staff::{self, Role}};
 use std::path::{Component, Path};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +77,63 @@ pub fn register(conn: &Connection, slug: &str, name: &str) -> Result<Pharmacy> {
     get_by_slug(conn, slug)?.context("newly registered pharmacy was not found")
 }
 
+/// Provision an isolated tenant database and its first administrator.
+/// Registry metadata is committed only after the tenant database has been initialised.
+pub fn provision(
+    registry: &Connection,
+    root: &Path,
+    slug: &str,
+    name: &str,
+    admin_username: &str,
+    admin_name: &str,
+    admin_pin: &str,
+) -> Result<Pharmacy> {
+    validate_slug(slug)?;
+    if get_by_slug(registry, slug)?.is_some() {
+        bail!("pharmacy URL '{slug}' is already registered");
+    }
+    fs::create_dir_all(root).with_context(|| format!("cannot create tenant directory {}", root.display()))?;
+    let root = root.canonicalize().context("cannot resolve tenant directory")?;
+    let filename = database_file(slug)?;
+    let path = root.join(&filename);
+    if path.exists() {
+        bail!("tenant database already exists at {}; refusing to overwrite it", path.display());
+    }
+
+    let setup = (|| -> Result<Pharmacy> {
+        let tenant_db = db::open(path.to_str().context("tenant database path is not valid UTF-8")?)?;
+        let main_branch = branches::by_code(&tenant_db, "MAIN")?;
+        staff::add_staff(&tenant_db, admin_username, admin_name, Role::Admin, admin_pin, Some(main_branch.id))?;
+        let pharmacy = register(registry, slug, name)?;
+        Ok(pharmacy)
+    })();
+
+    if setup.is_err() {
+        let _ = fs::remove_file(&path);
+    }
+    setup
+}
+
+/// Resolve an active tenant database path beneath the configured tenant directory.
+/// Suspended/cancelled tenants are denied before their database is opened.
+pub fn active_database_path(registry: &Connection, root: &Path, slug: &str) -> Result<std::path::PathBuf> {
+    validate_slug(slug)?;
+    let tenant = get_by_slug(registry, slug)?.context("pharmacy account not found")?;
+    if tenant.status != "active" {
+        bail!("this pharmacy account is {}; contact Nabibia Systems", tenant.status);
+    }
+    let root = root.canonicalize().context("tenant directory does not exist")?;
+    let path = root.join(database_file(slug)?);
+    if !path.exists() {
+        bail!("pharmacy database is missing; contact support");
+    }
+    let resolved = path.canonicalize().context("cannot resolve pharmacy database")?;
+    if !resolved.starts_with(&root) {
+        bail!("pharmacy database path is outside the tenant directory");
+    }
+    Ok(resolved)
+}
+
 pub fn get_by_slug(conn: &Connection, slug: &str) -> Result<Option<Pharmacy>> {
     Ok(conn.query_row(
         "SELECT id, slug, name, database_file, status, plan FROM pharmacies WHERE slug = ?1 COLLATE NOCASE",
@@ -140,4 +199,34 @@ mod tests {
         register(&conn, "nabibia-pharmacy", "Nabibia Pharmacy").unwrap();
         assert!(register(&conn, "nabibia-pharmacy", "Another Pharmacy").is_err());
     }
-}
+}    
+    #[test]
+    fn provisioning_creates_a_separate_database_with_its_own_admin() {
+        let dir = std::env::temp_dir().join(format!("pharmacy-tenant-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let registry = Connection::open_in_memory().unwrap();
+        init(&registry).unwrap();
+        let p = provision(&registry, &dir, "first-pharmacy", "First Pharmacy", "owner1", "Owner One", "123456").unwrap();
+        let path = active_database_path(&registry, &dir, &p.slug).unwrap();
+        let tenant_db = db::open(path.to_str().unwrap()).unwrap();
+        assert_eq!(staff::count(&tenant_db).unwrap(), 1);
+        assert!(staff::authenticate(&tenant_db, "owner1", "123456", 1).is_ok());
+        assert!(get_by_slug(&registry, "second-pharmacy").unwrap().is_none());
+        drop(tenant_db);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn suspended_tenant_cannot_resolve_database() {
+        let dir = std::env::temp_dir().join(format!("pharmacy-tenant-suspended-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let registry = Connection::open_in_memory().unwrap();
+        init(&registry).unwrap();
+        let p = provision(&registry, &dir, "suspended-clinic", "Suspended Clinic", "owner2", "Owner Two", "654321").unwrap();
+        set_status(&registry, p.id, "suspended").unwrap();
+        assert!(active_database_path(&registry, &dir, &p.slug).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
