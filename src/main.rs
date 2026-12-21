@@ -137,6 +137,12 @@ enum Cmd {
         allowed_hosts: Vec<String>,
         #[arg(long, default_value_t = 4)]
         workers: usize,
+        /// Enable isolated pharmacy URLs using the central registry.
+        #[arg(long, requires = "tenant_root")]
+        registry: Option<std::path::PathBuf>,
+        /// Directory holding the individual pharmacy databases.
+        #[arg(long, requires = "registry")]
+        tenant_root: Option<std::path::PathBuf>,
     },
     /// Show who you are logged in as
     Whoami,
