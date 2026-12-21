@@ -452,6 +452,27 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
     }
 
     match (&method, segs.as_slice()) {
+        (Method::Get, ["staff"]) => {
+            need(conn, ctx, &me, Role::Admin, "staff.list")?;
+            let rows = staff::list_staff(conn)?;
+            audit(conn, ctx, &me, "staff.list", &format!("listed {} staff accounts", rows.len()));
+            ok(Value::Array(rows.into_iter().map(|person| json!({
+                "username": person.username,
+                "full_name": person.full_name,
+                "role": person.role.as_str(),
+                "active": person.active,
+                "locked_until": person.locked_until,
+                "branch": person.branch
+            })).collect()))
+        }
+        (Method::Post, ["staff", username, "pin"]) => {
+            need(conn, ctx, &me, Role::Admin, "staff.pin_reset")?;
+            let body = read_json(req)?;
+            let new_pin = text_field(&body, "new_pin", 256)?.ok_or_else(|| ApiError::bad("new PIN is required"))?;
+            staff::set_pin(conn, username, &new_pin)?;
+            audit(conn, ctx, &me, "staff.pin_reset", &format!("administrator reset PIN for staff account '{username}'"));
+            ok(json!({"ok": true, "username": username, "sessions_revoked": true}))
+        }
         (Method::Post, ["logout"]) => {
             staff::end_session(conn, &token)?;
             audit(conn, ctx, &me, "web.logout", "");
