@@ -32,6 +32,8 @@ use crate::{branches, db, safety, tenant};
 const INDEX: &str = include_str!("../web/index.html");
 const APP_JS: &str = include_str!("../web/app.js");
 const APP_CSS: &str = include_str!("../web/app.css");
+const CONTROL_INDEX: &str = include_str!("../web/control.html");
+const CONTROL_JS: &str = include_str!("../web/control.js");
 const MAX_BODY: usize = 1_000_000;
 
 pub struct Config {
@@ -308,6 +310,9 @@ fn handle(conn: &mut Connection, cfg: &Config, hosts: &[String], mut req: Reques
     let result = if let (Some(registry), Some(root)) = (&cfg.registry_path, &cfg.tenant_root) {
         let url = req.url().to_string();
         let path = url.split('?').next().unwrap_or(&url);
+        if path == "/control" || path.starts_with("/control/") {
+            dispatch(conn, hosts, &mut req, &ctx, Some("/control"), cfg.registry_path.as_deref())
+        } else {
         let mut parts = path.split('/').filter(|p| !p.is_empty());
         match (parts.next(), parts.next()) {
             (Some("p"), Some(slug)) => {
@@ -323,8 +328,9 @@ fn handle(conn: &mut Connection, cfg: &Config, hosts: &[String], mut req: Reques
             }
             _ => Err(ApiError::new(404, "open your pharmacy's private URL: /p/{pharmacy-url}")),
         }
+        }
     } else {
-        dispatch(conn, hosts, &mut req, &ctx, None)
+        dispatch(conn, hosts, &mut req, &ctx, None, None)
     };
     let reply = result.unwrap_or_else(ApiError::into_reply);
 
@@ -351,7 +357,7 @@ fn handle(conn: &mut Connection, cfg: &Config, hosts: &[String], mut req: Reques
     let _ = req.respond(resp);
 }
 
-fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ctx, prefix: Option<&str>) -> Result<Reply, ApiError> {
+fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ctx, prefix: Option<&str>, registry_path: Option<&str>) -> Result<Reply, ApiError> {
     let method = req.method().clone();
     let url = req.url().to_string();
     let (raw_path, query) = url.split_once('?').unwrap_or((url.as_str(), ""));
@@ -374,6 +380,9 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
     if method == Method::Get {
         let asset = |body: &str, ctype: &'static str, html: bool| Reply { status: 200, ctype, body: body.as_bytes().to_vec(), html };
         match path {
+            "/" | "/index.html" if prefix == Some("/control") => return Ok(asset(CONTROL_INDEX, "text/html; charset=utf-8", true)),
+            "/control.js" if prefix == Some("/control") => return Ok(asset(CONTROL_JS, "text/javascript; charset=utf-8", true)),
+            "/control.css" if prefix == Some("/control") => return Ok(asset(APP_CSS, "text/css; charset=utf-8", true)),
             "/" | "/index.html" => return Ok(asset(INDEX, "text/html; charset=utf-8", true)),
             "/app.js" => return Ok(asset(APP_JS, "text/javascript; charset=utf-8", true)),
             "/app.css" => return Ok(asset(APP_CSS, "text/css; charset=utf-8", true)),
@@ -398,6 +407,34 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
         .ok_or_else(|| ApiError::new(401, "your session has ended; please log in again"))?;
     let bh = header(req, "X-Branch").map(str::to_string);
     let q = parse_query(query);
+
+    if let (Some(registry), Some("tenants")) = (registry_path, segs.first().copied()) {
+        need(conn, ctx, &me, Role::Admin, "tenant.admin")?;
+        let registry_conn = Connection::open(registry).map_err(|e| ApiError::new(500, format!("could not open tenant registry: {e}")))?;
+        if method == Method::Get && segs.len() == 1 {
+            let rows = tenant::list(&registry_conn)?;
+            audit(conn, ctx, &me, "tenant.list", &format!("listed {} pharmacy accounts", rows.len()));
+            return ok(Value::Array(rows.into_iter().map(|p| json!({
+                "id": p.id, "slug": p.slug, "name": p.name, "status": p.status, "plan": p.plan
+            })).collect()));
+        }
+        if method == Method::Post && segs.len() == 3 && segs[2] == "status" {
+            let body = read_json(req)?;
+            let status = text_field(&body, "status", 20)?.ok_or_else(|| ApiError::bad("status is required"))?;
+            let pharmacy = tenant::get_by_slug(&registry_conn, segs[1])?.ok_or_else(|| ApiError::new(404, "pharmacy not found"))?;
+            tenant::set_status(&registry_conn, pharmacy.id, &status)?;
+            audit(conn, ctx, &me, "tenant.status", &format!("{} status changed to {}", pharmacy.slug, status));
+            return ok(json!({"ok": true, "slug": pharmacy.slug, "status": status}));
+        }
+        if method == Method::Post && segs.len() == 3 && segs[2] == "plan" {
+            let body = read_json(req)?;
+            let plan = text_field(&body, "plan", 20)?.ok_or_else(|| ApiError::bad("plan is required"))?;
+            let pharmacy = tenant::get_by_slug(&registry_conn, segs[1])?.ok_or_else(|| ApiError::new(404, "pharmacy not found"))?;
+            tenant::set_plan(&registry_conn, pharmacy.id, &plan)?;
+            audit(conn, ctx, &me, "tenant.plan", &format!("{} plan changed to {}", pharmacy.slug, plan));
+            return ok(json!({"ok": true, "slug": pharmacy.slug, "plan": plan}));
+        }
+    }
 
     match (&method, segs.as_slice()) {
         (Method::Post, ["logout"]) => {
