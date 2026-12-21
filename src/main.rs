@@ -172,6 +172,8 @@ enum TenantCmd {
     Plan { slug: String, #[arg(value_parser = ["trial", "starter", "business", "enterprise"])] plan: String },
     /// Back up the registry and every pharmacy database into a new directory.
     Backup { #[arg(long)] root: std::path::PathBuf, #[arg(long)] out: std::path::PathBuf },
+    /// Restore a backup set into new registry and tenant directory paths.
+    Restore { #[arg(long)] from: std::path::PathBuf, #[arg(long)] registry_out: std::path::PathBuf, #[arg(long)] root_out: std::path::PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -846,6 +848,11 @@ fn main() -> Result<()> {
                     println!("{}: backup verified; {} audit entries; audit chain {}.", slug, info.audit_entries, if info.audit_intact { "intact" } else { "BROKEN" });
                 }
                 println!("Store the backup directory off the application host and test restoration before relying on it.");
+            }
+            TenantCmd::Restore { from, registry_out, root_out } => {
+                let restored = tenant::restore_all(from, registry_out, root_out)?;
+                println!("Restored registry and {} pharmacy database(s).", restored);
+                println!("Verify access and application behaviour before directing live traffic to the restored system.");
             }
         }
         return Ok(());
