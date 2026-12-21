@@ -857,12 +857,20 @@ fn main() -> Result<()> {
     match cli.cmd {
         // Tenant commands are handled above, before opening a pharmacy database.
         Cmd::Tenant(_) => unreachable!("tenant commands return before pharmacy login"),
-        Cmd::Serve { bind, allow_remote, allowed_hosts, workers } => {
+        Cmd::Serve { bind, allow_remote, allowed_hosts, workers, registry, tenant_root } => {
             if who.is_none() {
                 bail!("create an admin account first (`staff add <name> --name ... --role admin`): the web interface requires logins");
             }
             staff::log(&conn, &at, who, None, "server.start", &format!("listening on {bind}"))?;
-            server::serve(server::Config { db_path: cli.db.clone(), bind, allow_remote, allowed_hosts, today: cli.today, workers })?;
+            if registry.is_some() != tenant_root.is_some() {
+                bail!("--registry and --tenant-root must be supplied together");
+            }
+            server::serve(server::Config {
+                db_path: cli.db.clone(),
+                registry_path: registry.map(|p| p.to_string_lossy().into_owned()),
+                tenant_root: tenant_root.map(|p| p.to_string_lossy().into_owned()),
+                bind, allow_remote, allowed_hosts, today: cli.today, workers
+            })?;
         }
         Cmd::Whoami => match who {
             Some(s) => {
