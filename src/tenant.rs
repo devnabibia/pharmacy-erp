@@ -199,7 +199,7 @@ mod tests {
         register(&conn, "nabibia-pharmacy", "Nabibia Pharmacy").unwrap();
         assert!(register(&conn, "nabibia-pharmacy", "Another Pharmacy").is_err());
     }
-}    
+
     #[test]
     fn provisioning_creates_a_separate_database_with_its_own_admin() {
         let dir = std::env::temp_dir().join(format!("pharmacy-tenant-test-{}", std::process::id()));
@@ -229,4 +229,4 @@ mod tests {
         assert!(active_database_path(&registry, &dir, &p.slug).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
-
+}
