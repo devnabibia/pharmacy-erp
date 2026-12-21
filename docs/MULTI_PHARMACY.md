@@ -15,6 +15,8 @@ Medicines, batches, stock movements, sales, customer details, allergies, staff, 
 The current feature branch includes:
 - registry schema and lookup/list/status helpers
 - safe slug and filename validation
+- a provisioning helper that creates each tenant's SQLite database and initial administrator
+- active-tenant database path resolution that rejects suspended accounts and paths outside the tenant directory
 - tenant provisioning helper that creates a fresh pharmacy database and its first admin
 - active-tenant path resolution and suspension checks
 - unit tests for slug validation, duplicate registration, independent database files, provisioning and suspended accounts
