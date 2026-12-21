@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::staff::{self, Role, Staff};
-use crate::{branches, db, safety};
+use crate::{branches, db, safety, tenant};
 
 const INDEX: &str = include_str!("../web/index.html");
 const APP_JS: &str = include_str!("../web/app.js");
@@ -36,6 +36,8 @@ const MAX_BODY: usize = 1_000_000;
 
 pub struct Config {
     pub db_path: String,
+    pub registry_path: Option<String>,
+    pub tenant_root: Option<String>,
     pub bind: String,
     pub allow_remote: bool,
     /// Extra Host header values to accept (needed behind a reverse proxy or on a LAN name).
@@ -303,7 +305,28 @@ fn handle(conn: &mut Connection, cfg: &Config, hosts: &[String], mut req: Reques
     let now = Local::now();
     let today = cfg.today.unwrap_or_else(|| now.date_naive());
     let ctx = Ctx { today, ts: now.timestamp(), at: format!("{} {}", today, now.format("%H:%M:%S")) };
-    let reply = dispatch(conn, hosts, &mut req, &ctx).unwrap_or_else(ApiError::into_reply);
+    let result = if let (Some(registry), Some(root)) = (&cfg.registry_path, &cfg.tenant_root) {
+        let url = req.url().to_string();
+        let path = url.split('?').next().unwrap_or(&url);
+        let mut parts = path.split('/').filter(|p| !p.is_empty());
+        match (parts.next(), parts.next()) {
+            (Some("p"), Some(slug)) => {
+                let prefix = format!("/p/{slug}");
+                match tenant::open_active_database(std::path::Path::new(registry), std::path::Path::new(root), slug) {
+                    Ok(mut tenant_conn) => {
+                        let _ = tenant_conn.execute_batch("PRAGMA foreign_keys = ON;");
+                        let _ = tenant_conn.busy_timeout(Duration::from_secs(5));
+                        dispatch(&mut tenant_conn, hosts, &mut req, &ctx, Some(&prefix))
+                    }
+                    Err(e) => Err(ApiError::new(404, format!("pharmacy unavailable: {e}"))),
+                }
+            }
+            _ => Err(ApiError::new(404, "open your pharmacy's private URL: /p/{pharmacy-url}")),
+        }
+    } else {
+        dispatch(conn, hosts, &mut req, &ctx, None)
+    };
+    let reply = result.unwrap_or_else(ApiError::into_reply);
 
     let mut resp = Response::from_data(reply.body).with_status_code(reply.status);
     let mut add = |k: &str, v: &str| {
@@ -328,10 +351,14 @@ fn handle(conn: &mut Connection, cfg: &Config, hosts: &[String], mut req: Reques
     let _ = req.respond(resp);
 }
 
-fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ctx) -> Result<Reply, ApiError> {
+fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ctx, prefix: Option<&str>) -> Result<Reply, ApiError> {
     let method = req.method().clone();
     let url = req.url().to_string();
-    let (path, query) = url.split_once('?').unwrap_or((url.as_str(), ""));
+    let (raw_path, query) = url.split_once('?').unwrap_or((url.as_str(), ""));
+    let path = match prefix {
+        Some(p) => raw_path.strip_prefix(p).filter(|rest| rest.is_empty() || rest.starts_with('/')).unwrap_or("/__invalid_tenant_path"),
+        None => raw_path,
+    };
 
     if !hosts.is_empty() {
         let host = header(req, "Host").unwrap_or("").to_lowercase();
