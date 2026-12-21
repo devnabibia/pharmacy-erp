@@ -156,7 +156,7 @@ enum TenantCmd {
         #[arg(long)] root: std::path::PathBuf,
         #[arg(long)] admin_username: String,
         #[arg(long)] admin_name: String,
-        #[arg(long, env = "PHARMACY_ADMIN_PIN", hide_env_values = true)] admin_pin: String,
+        #[arg(long, env = "PHARMACY_ADMIN_PIN", hide_env_values = true)] admin_pin: Option<String>,
     },
     /// List registered pharmacies.
     List,
@@ -810,7 +810,7 @@ fn main() -> Result<()> {
             }
             TenantCmd::Provision { slug, name, root, admin_username, admin_name, admin_pin } => {
                 tenant::init(&registry)?;
-                let p = tenant::provision(&registry, root, slug, name, admin_username, admin_name, admin_pin)?;
+                let p = tenant::provision(&registry, root, slug, name, admin_username, admin_name, admin_pin.as_deref().context("set PHARMACY_ADMIN_PIN before provisioning")?)?;
                 println!("Provisioned {} ({})", p.name, p.slug);
                 println!("Database: {}", root.join(&p.database_file).display());
                 println!("Administrator: {}", admin_username);
