@@ -82,7 +82,8 @@
   });
   byId("provision-form").addEventListener("submit", async (event) => {
     event.preventDefault();
-    const button = event.currentTarget.querySelector("button[type=submit]");
+    const form = event.currentTarget;
+    const button = form.querySelector("button[type=submit]");
     button.disabled = true; actionMessage.textContent = "Creating pharmacy account…";
     const payload = {
       name:byId("new-name").value.trim(),
@@ -94,7 +95,7 @@
     try {
       const result = await request("/tenants/provision",{method:"POST",body:JSON.stringify(payload)});
       byId("new-admin-pin").value = "";
-      event.currentTarget.reset();
+      form.reset();
       actionMessage.textContent = "Created " + result.name + ". Pharmacy URL: /p/" + result.slug + "/";
       await loadTenants();
     } catch (error) { actionMessage.textContent = error.message; }
