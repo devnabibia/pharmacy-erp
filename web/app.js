@@ -1,9 +1,14 @@
 'use strict';
 // All data is inserted with textContent/DOM APIs (never innerHTML), and the server sends a strict CSP.
 const root = document.getElementById('app');
+const pathParts = window.location.pathname.split('/').filter(Boolean);
+const TENANT_SLUG = pathParts[0] === 'p' ? (pathParts[1] || '') : '';
+const BASE_PATH = TENANT_SLUG ? '/p/' + encodeURIComponent(TENANT_SLUG) : '';
+const TOKEN_KEY = 'pharmacy-token:' + (TENANT_SLUG || 'legacy');
+const BRANCH_KEY = 'pharmacy-branch:' + (TENANT_SLUG || 'legacy');
 const S = {
-  token: sessionStorage.getItem('token'),
-  branch: sessionStorage.getItem('branch') || '',
+  token: sessionStorage.getItem(TOKEN_KEY),
+  branch: sessionStorage.getItem(BRANCH_KEY) || '',
   me: null, tab: 'sell', cart: [], customers: [], medicines: [], timer: null,
 };
 const money = (c) => (c / 100).toFixed(2);
@@ -32,7 +37,7 @@ async function api(method, path, body) {
   if (S.token) headers['Authorization'] = 'Bearer ' + S.token;
   if (S.branch) headers['X-Branch'] = S.branch;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const res = await fetch('/api/' + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const res = await fetch(BASE_PATH + '/api/' + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   let data = null;
   try { data = await res.json(); } catch (_) { /* no body */ }
   if (res.status === 401 && path !== 'login') { endLocal(); throw new Error('Please log in again.'); }
@@ -46,7 +51,7 @@ async function api(method, path, body) {
 
 function endLocal() {
   S.token = null; S.me = null; S.cart = [];
-  sessionStorage.removeItem('token');
+  sessionStorage.removeItem(TOKEN_KEY);
   showLogin();
 }
 
@@ -60,7 +65,7 @@ function showLogin(message) {
     try {
       const r = await api('POST', 'login', { username: user.value.trim(), pin: pin.value });
       S.token = r.token; S.me = r.me; S.cart = [];
-      sessionStorage.setItem('token', r.token);
+      sessionStorage.setItem(TOKEN_KEY, r.token);
       showApp();
     } catch (e) { pin.value = ''; out.replaceChildren(note('bad', e.message)); }
   };
@@ -91,14 +96,14 @@ function showApp() {
 function whoBox() {
   const kids = [];
   if (S.me.role === 'admin' && !S.me.branch && S.me.branches.length > 1) {
-    const sel = h('select', { onchange: () => { S.branch = sel.value; sessionStorage.setItem('branch', S.branch); S.cart = []; showApp(); } },
+    const sel = h('select', { onchange: () => { S.branch = sel.value; sessionStorage.setItem(BRANCH_KEY, S.branch); S.cart = []; showApp(); } },
       h('option', { value: '' }, 'Choose branch...'),
       S.me.branches.map((b) => h('option', { value: b.code, selected: b.code === S.branch }, b.code + ' ' + b.name)));
     kids.push(sel);
   }
   const where = S.me.branch || S.branch || '';
   kids.push(h('span', {}, S.me.username + ' (' + S.me.role + ')' + (where ? ' at ' + where : '')));
-  kids.push(h('button', { onclick: async () => { try { await api('POST', 'logout'); } catch (_) { /* ignore */ } sessionStorage.removeItem('branch'); endLocal(); } }, 'Log out'));
+  kids.push(h('button', { onclick: async () => { try { await api('POST', 'logout'); } catch (_) { /* ignore */ } sessionStorage.removeItem(BRANCH_KEY); endLocal(); } }, 'Log out'));
   return h('div', { class: 'who row' }, kids);
 }
 
