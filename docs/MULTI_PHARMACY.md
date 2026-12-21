@@ -27,7 +27,9 @@ The CLI control-plane is an operator tool, not a public signup endpoint. Example
 
 ```sh
 pharmacy --db ./registry.sqlite3 tenant init
-pharmacy --db ./registry.sqlite3 tenant provision green-pharmacy --name "Green Pharmacy" --root ./tenants --admin-username owner --admin-name "Pharmacy Owner" --admin-pin 123456
+$env:PHARMACY_ADMIN_PIN = "choose-a-unique-six-character-or-longer-pin"
+pharmacy --db ./registry.sqlite3 tenant provision green-pharmacy --name "Green Pharmacy" --root ./tenants --admin-username owner --admin-name "Pharmacy Owner"
+Remove-Item Env:PHARMACY_ADMIN_PIN
 pharmacy --db ./registry.sqlite3 tenant list
 pharmacy --db ./registry.sqlite3 tenant status green-pharmacy suspended
 pharmacy --db ./registry.sqlite3 tenant status green-pharmacy active
