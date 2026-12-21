@@ -318,7 +318,7 @@ fn handle(conn: &mut Connection, cfg: &Config, hosts: &[String], mut req: Reques
                         let _ = tenant_conn.busy_timeout(Duration::from_secs(5));
                         dispatch(&mut tenant_conn, hosts, &mut req, &ctx, Some(&prefix))
                     }
-                    Err(e) => Err(ApiError::new(404, format!("pharmacy unavailable: {e}"))),
+                    Err(e) => { eprintln!("tenant request denied: {e:#}"); Err(ApiError::new(404, "pharmacy unavailable or inactive")) },
                 }
             }
             _ => Err(ApiError::new(404, "open your pharmacy's private URL: /p/{pharmacy-url}")),
