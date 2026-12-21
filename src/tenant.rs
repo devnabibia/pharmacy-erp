@@ -157,6 +157,19 @@ pub fn set_status(conn: &Connection, id: i64, status: &str) -> Result<()> {
     Ok(())
 }
 
+/// Update the subscription plan recorded for a pharmacy.
+pub fn set_plan(conn: &Connection, id: i64, plan: &str) -> Result<()> {
+    if !matches!(plan, "trial" | "starter" | "business" | "enterprise") {
+        bail!("invalid pharmacy plan");
+    }
+    let changed = conn.execute(
+        "UPDATE pharmacies SET plan = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
+        params![plan, id],
+    )?;
+    if changed != 1 { bail!("pharmacy not found"); }
+    Ok(())
+}
+
 pub fn list(conn: &Connection) -> Result<Vec<Pharmacy>> {
     let mut stmt = conn.prepare(
         "SELECT id, slug, name, database_file, status, plan FROM pharmacies ORDER BY name COLLATE NOCASE"
