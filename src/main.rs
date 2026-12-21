@@ -170,6 +170,8 @@ enum TenantCmd {
     Status { slug: String, #[arg(value_parser = ["active", "suspended", "cancelled"])] status: String },
     /// Change a pharmacy subscription plan.
     Plan { slug: String, #[arg(value_parser = ["trial", "starter", "business", "enterprise"])] plan: String },
+    /// Back up the registry and every pharmacy database into a new directory.
+    Backup { #[arg(long)] root: std::path::PathBuf, #[arg(long)] out: std::path::PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -836,6 +838,14 @@ fn main() -> Result<()> {
                 let p = tenant::get_by_slug(&registry, slug)?.context("pharmacy account not found")?;
                 tenant::set_plan(&registry, p.id, plan)?;
                 println!("{} plan updated to {}", p.slug, plan);
+            }
+            TenantCmd::Backup { root, out } => {
+                let backups = tenant::backup_all(&registry, std::path::Path::new(&cli.db), root, out)?;
+                println!("Verified registry backup and {} pharmacy database backup(s).", backups.len());
+                for (slug, info) in backups {
+                    println!("{}: backup verified; {} audit entries; audit chain {}.", slug, info.audit_entries, if info.audit_intact { "intact" } else { "BROKEN" });
+                }
+                println!("Store the backup directory off the application host and test restoration before relying on it.");
             }
         }
         return Ok(());
