@@ -5,21 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
   <title>Nabibia Systems · Super Admin</title>
-  <link rel="stylesheet" href="control.css">
-  <style>
-    :root{color-scheme:light;--navy:#10243b;--silver:#dce4ec;--teal:#1a8b88}
-    *{box-sizing:border-box}body{margin:0;background:#f3f6f9;color:#182536;font:15px system-ui,-apple-system,Segoe UI,sans-serif}
-    header{background:var(--navy);color:white;padding:22px max(20px,calc((100% - 1100px)/2));display:flex;justify-content:space-between;align-items:center}
-    header strong{font-size:18px;letter-spacing:.02em}header span{color:#c8d4df;font-size:12px}
-    main{max-width:1100px;margin:32px auto;padding:0 18px}.panel{background:white;border:1px solid #e0e7ee;border-radius:14px;padding:22px;margin-bottom:18px;box-shadow:0 8px 28px #10243b0a}
-    h1{font-size:25px;margin:0 0 8px}p{color:#607184}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}
-    label{display:grid;gap:6px;font-weight:600;font-size:13px}input,select,button{font:inherit;border:1px solid #cbd5df;border-radius:8px;padding:10px 12px;background:white}
-    button{background:var(--navy);color:white;border:0;cursor:pointer;font-weight:600}button.secondary{background:#e9eff5;color:var(--navy)}
-    button:disabled{opacity:.55;cursor:wait}.hidden{display:none!important}.message{min-height:22px;color:#a13d35;font-size:13px}
-    .table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:680px}th,td{text-align:left;padding:13px 10px;border-bottom:1px solid #e8edf2}th{font-size:12px;text-transform:uppercase;color:#637589;letter-spacing:.05em}
-    .muted{color:#718194;font-size:12px}.slug{font-family:ui-monospace,monospace}
-  </style>
-  <script defer src="control.js"></script>
+  <link rel="stylesheet" href="/control/control.css">
+
+  <script defer src="/control/control.js"></script>
 </head>
 <body>
 <header><strong>NABIBIA SYSTEMS</strong><span>PHARMACY PLATFORM · SUPER ADMIN</span></header>
@@ -36,7 +24,7 @@
     <div id="signed-in" class="row hidden"><span id="operator-label"></span><button id="refresh" class="secondary" type="button">Refresh list</button><button id="sign-out" class="secondary" type="button">Sign out</button></div>
   </section>
   <section id="tenants-panel" class="panel hidden">
-    <div class="row" style="justify-content:space-between"><div><h1>Pharmacy accounts</h1><p id="count">Loading accounts…</p></div></div>
+    <div class="row row-between"><div><h1>Pharmacy accounts</h1><p id="count">Loading accounts…</p></div></div>
     <div class="table-wrap"><table><thead><tr><th>Pharmacy</th><th>URL slug</th><th>Status</th><th>Plan</th></tr></thead><tbody id="tenant-rows"></tbody></table></div>
     <div id="action-message" class="message" role="status"></div>
   </section>
