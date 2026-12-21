@@ -14,3 +14,5 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Run unit and integration tests
         run: cargo test --all-targets
+      - name: Check Super Admin JavaScript syntax
+        run: node --check web/control.js
