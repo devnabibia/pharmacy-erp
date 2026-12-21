@@ -263,6 +263,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn rejects_tenant_database_symlink_escape() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!("pharmacy-tenant-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tenants = dir.join("tenants");
+        std::fs::create_dir_all(&tenants).unwrap();
+        let outside = dir.join("outside.sqlite3");
+        Connection::open(&outside).unwrap();
+        symlink(&outside, tenants.join("safe-pharmacy.sqlite3")).unwrap();
+
+        let registry = Connection::open_in_memory().unwrap();
+        init(&registry).unwrap();
+        register(&registry, "safe-pharmacy", "Safe Pharmacy").unwrap();
+
+        assert!(active_database_path(&registry, &tenants, "safe-pharmacy").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn suspended_tenant_cannot_resolve_database() {
         let dir = std::env::temp_dir().join(format!("pharmacy-tenant-suspended-{}", std::process::id()));
