@@ -24,6 +24,7 @@ The current feature branch includes:
 - CI workflow for Rust tests
 - optional tenant-aware web routing: `--registry` and `--tenant-root` resolve `/p/{slug}/` requests to that pharmacy's isolated database for every request
 - tenant-specific browser token and branch storage, with API calls scoped to the pharmacy URL
+- a protected `/control/` Super Admin console using the separate operator database, with audited tenant listing, status changes and plan metadata updates
 - relative static asset paths so the web app loads below `/p/{slug}/`
 
 The CLI control-plane is an operator tool, not a public signup endpoint. Example commands (PowerShell):
@@ -48,7 +49,7 @@ pharmacy --db .\operator.sqlite3 serve --bind 0.0.0.0:8080 --allow-remote --regi
 
 A pharmacy provisioned as `green-pharmacy` opens at `http://localhost:8080/p/green-pharmacy/` (keep the trailing slash so relative assets resolve correctly). Every request resolves the active registry record and opens that tenant's database; login and session lookup therefore occur only inside that pharmacy database. The legacy single-database route remains available when tenant options are omitted.
 
-This is not yet a complete commercial SaaS release. Public self-service signup, Super Admin web screens, payment collection and automatic subscription enforcement, PIN recovery, tenant-level rate limits, production hosting with durable storage, and migration of the current demo remain outstanding. The tenant server currently opens the tenant database for each request; production load testing and connection-pool tuning are required.
+This is not yet a complete commercial SaaS release. Public self-service signup, payment collection and automatic subscription enforcement, PIN recovery, tenant-level rate limits, production hosting with durable storage, and migration of the current demo remain outstanding. The tenant server currently opens the tenant database for each request; production load testing and connection-pool tuning are required.
 
 ## Production requirements
 
@@ -59,7 +60,7 @@ Do not deploy customer data to Render's ephemeral filesystem. The current demo u
 1. Finish request routing so every tenant request resolves an active registry entry before opening that tenant database.
 2. Bind login sessions to the tenant database and reject tokens on every other tenant.
 3. Add onboarding that validates the pharmacy and creates its first administrator atomically.
-4. Add Super Admin-only tenant status and plan management, with audit logging.
+4. Harden and test the Super Admin-only tenant status and plan management API and console, with audit logging.
 5. Add automated cross-tenant isolation tests for medicines, sales, customers, allergies, staff and sessions.
 6. Back up the existing demo database and migrate it into a named tenant only after verification.
 7. Deploy to durable storage, run restore tests, and only then onboard paying pharmacies.
