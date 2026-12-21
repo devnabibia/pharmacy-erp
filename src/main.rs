@@ -523,8 +523,8 @@ enum StaffCmd {
         name: String,
         #[arg(long, value_enum)]
         role: Role,
-        /// Initial PIN (min 6 chars). Omit to be prompted on a terminal
-        #[arg(long)]
+        /// Initial PIN (min 6 chars). Prefer ADMIN_PIN in the environment on servers.
+        #[arg(long, env = "ADMIN_PIN", hide_env_values = true)]
         new_pin: Option<String>,
         /// Branch code this person works at (omit for an admin who may work anywhere)
         #[arg(long)]
