@@ -180,7 +180,7 @@ copy it over `pharmacy.db`**. It contains patient data and PIN hashes: keep it s
     pharmacy serve --bind 127.0.0.1:9000 --workers 4
 
 A counter screen for selling (with live allergy/interaction warnings, pharmacist override and keyboard-wedge barcode scanning), medicine catalogue,
-batch stock and physical stock counts, alerts, customers and allergies, sales with returns, purchasing, supplier invoices
+batch stock and physical stock counts, alerts with pharmacist-only expired-stock write-offs, customers and allergies, sales with returns, purchasing, supplier invoices
 and payments, and the daily report. Staff/branch administration, exports and backups stay on the command line. It uses
 the same accounts, roles, branch rules, lockout and audit log as the CLI, and enforces them **on the server**, not in the page.
 
@@ -205,6 +205,7 @@ REST endpoints (JSON; send `Authorization: Bearer <token>`; admins without a bra
 | `GET /api/medicines?q=`, `GET /api/stock?q=`, `GET /api/alerts?days=` | assistant | catalogue and stock at your branch |
 | `POST /api/medicines` `{name,price,reorder_level,generic?,category?,barcode?,rx?,controlled?}` | pharmacist | register a medicine |
 | `POST /api/stock/count` `{medicine,batch,counted,note?}` | pharmacist | record a physical count and reconcile the ledger |
+| `POST /api/stock/write-off-expired` `{}` | pharmacist | remove all expired batches at the selected branch; records every write-off in the stock ledger |
 | `GET/POST /api/customers` | assistant | list / add |
 | `GET/POST /api/customers/:id/allergies`, `DELETE .../allergies/:substance` | pharmacist | allergy records |
 | `POST /api/sales/check` `{customer_id?,items:[{medicine,qty}]}` | assistant | warnings without selling |
