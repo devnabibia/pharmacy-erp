@@ -207,7 +207,6 @@ REST endpoints (JSON; send `Authorization: Bearer <token>`; admins without a bra
 | `POST /api/stock/count` `{medicine,batch,counted,note?}` | pharmacist | record a physical count and reconcile the ledger |
 | `POST /api/stock/adjust` `{medicine,batch,delta,reason}` | pharmacist | record a reasoned positive or negative batch adjustment |
 | `POST /api/stock/write-off-expired` `{}` | pharmacist | remove all expired batches at the selected branch; records every write-off in the stock ledger |
-| `POST /api/stock/write-off-expired` `{}` | pharmacist | remove all expired batches at the selected branch; records every write-off in the stock ledger |
 | `GET/POST /api/customers` | assistant | list / add |
 | `GET/POST /api/customers/:id/allergies`, `DELETE .../allergies/:substance` | pharmacist | allergy records |
 | `POST /api/sales/check` `{customer_id?,items:[{medicine,qty}]}` | assistant | warnings without selling |
