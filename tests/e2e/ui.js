@@ -83,6 +83,8 @@ async function login(w, user, pin) {
 
   click(withText(w, 'nav button', 'Alerts'));
   await waitFor(() => withText(w, 'h2', 'Low stock'), 'alerts'); ok(true, 'alerts tab renders');
+  const writeOffButton = withText(w, 'button', 'Write off expired stock');
+  ok(!!writeOffButton && writeOffButton.disabled, 'expired stock write-off is disabled when no expired stock exists');
   click(withText(w, 'nav button', 'Stock'));
   await waitFor(() => withText(w, 'th', 'Batch'), 'stock'); ok(true, 'stock tab renders');
   click(withText(w, 'nav button', 'Purchasing'));
