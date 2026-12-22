@@ -183,8 +183,12 @@ async function viewSell(main) {
     S.timer = setTimeout(async () => {
       try {
         const r = await api('POST', 'sales/check', { items: items(), customer_id: cust.value ? Number(cust.value) : null });
+        if (!warnBox.isConnected) return;
         showWarnings(r.warnings, false);
-      } catch (e) { warnBox.replaceChildren(note('bad', e.message)); }
+      } catch (e) {
+        if (!warnBox.isConnected) return;
+        warnBox.replaceChildren(note('bad', e.message));
+      }
     }, 250);
   }
   async function sell(override) {
