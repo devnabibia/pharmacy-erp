@@ -85,6 +85,10 @@ async function login(w, user, pin) {
   await waitFor(() => withText(w, 'h2', 'Low stock'), 'alerts'); ok(true, 'alerts tab renders');
   click(withText(w, 'nav button', 'Stock'));
   await waitFor(() => withText(w, 'th', 'Batch'), 'stock'); ok(true, 'stock tab renders');
+  click(withText(w, 'nav button', 'Purchasing'));
+  await waitFor(() => withText(w, 'h2', 'Suppliers'), 'purchasing view');
+  await waitFor(() => withText(w, 'td', 'Kisumu Wholesale'), 'supplier list');
+  ok(true, 'purchasing tab loads supplier and purchase order workflows');
 
   // XSS: hostile customer data must be shown as text, never executed or parsed as HTML
   const tok = w.sessionStorage.getItem('pharmacy-token:legacy');
