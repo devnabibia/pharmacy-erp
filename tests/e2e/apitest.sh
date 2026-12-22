@@ -79,9 +79,11 @@ check "MAIN still sees the default"      "20" "$(curl -s --max-time 8 -H "$(A $P
 check "alerts carry the branch"          "ELD" "$(curl -s --max-time 8 -H "$(A $ESTHER)" $U/api/alerts | j 'd["low_stock"][0]["branch"]')"
 
 # --- medicine catalogue and branch-scoped stock counts
-NEW_MED=$(curl -s -X POST -H "$(A $PHIL)" $U/api/medicines -d '{"name":"Cetirizine 10mg","generic":"Cetirizine","category":"Antihistamine","price":"12.50","reorder_level":8,"controlled":true}' | j 'd["id"]')
+NEW_MED=$(curl -s -X POST -H "$(A $PHIL)" $U/api/medicines -d '{"name":"Cetirizine 10mg","generic":"Cetirizine","category":"Antihistamine","barcode":"CET-0010","price":"12.50","reorder_level":8,"controlled":true}' | j 'd["id"]')
 check "pharmacist can register a medicine" "true" "$([ -n "$NEW_MED" ] && echo true || echo false)"
 check "controlled medicine is prescription-only" "controlled" "$(curl -s -H "$(A $PHIL)" "$U/api/medicines?q=Cetirizine" | j 'd[0]["type"]')"
+check "medicine barcode is returned" "CET-0010" "$(curl -s -H "$(A $PHIL)" "$U/api/medicines?q=CET-0010" | j 'd[0]["barcode"]')"
+check "duplicate barcode is rejected" "400" "$(code -X POST -H "$(A $PHIL)" $U/api/medicines -d '{"name":"Duplicate Barcode Medicine","price":"1.00","reorder_level":1,"barcode":"CET-0010"}')"
 check "assistant cannot register a medicine" "403" "$(code -X POST -H "$(A $AMY)" $U/api/medicines -d '{"name":"Blocked Medicine","price":"1.00","reorder_level":1}')"
 check "physical stock count records a correction" "200" "$(code -X POST -H "$(A $PHIL)" $U/api/stock/count -d '{"medicine":"Paracetamol 500mg","batch":"P-1","counted":98,"note":"E2E shelf count"}')"
 check "stock count returns signed adjustment" "-2" "$(j 'd["delta"]' < $BODY)"
