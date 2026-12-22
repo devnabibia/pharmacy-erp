@@ -612,7 +612,7 @@ mod tests {
         let e2 = authenticate(&c, "nobody", "123456", 0).unwrap_err().to_string();
         assert_eq!(e1, e2, "must not reveal which usernames exist");
         let stored: String = c.query_row("SELECT pin_hash FROM staff", [], |r| r.get(0)).unwrap();
-        assert!(!stored.contains("123456") && stored.len() == 64);
+        assert!(!stored.contains("123456") && stored.starts_with("pbkdf2-sha256$"));
     }
 
     #[test]
