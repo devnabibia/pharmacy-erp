@@ -439,7 +439,7 @@ async function viewPurchasing(main) {
           h('div', { class: 'kpi' }, h('span', { class: 'muted' }, 'Balance'), h('b', {}, money(inv.balance_cents)))),
         h('h3', {}, 'Payment history'),
         table(['Date', 'Amount', 'Method', 'Reference', 'Recorded by'], rows)];
-      if (inv.balance_cents > 0 && inv.status !== 'void') children.push(
+      if (inv.balance_cents > 0 && inv.status !== 'void' && atLeast('admin')) children.push(
         h('h3', {}, 'Record payment'),
         h('div', { class: 'row' }, amount, method, reference,
           h('button', { class: 'primary', onclick: async () => {
