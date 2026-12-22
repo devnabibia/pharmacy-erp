@@ -639,6 +639,24 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
             ok(json!({"ok": true, "status": "void"}))
         }
 
+        (Method::Post, ["medicines"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "medicines.add")?;
+            let body = read_json(req)?;
+            let name = text_field(&body, "name", 160)?.ok_or_else(|| ApiError::bad("medicine name is required"))?;
+            let generic = text_field(&body, "generic", 160)?;
+            let category = text_field(&body, "category", 100)?;
+            let price = text_field(&body, "price", 40)?.ok_or_else(|| ApiError::bad("selling price is required"))?;
+            let price_cents = db::parse_money(&price)?;
+            let reorder = body.get("reorder_level").and_then(Value::as_i64)
+                .filter(|n| (0..=1_000_000).contains(n))
+                .ok_or_else(|| ApiError::bad("reorder_level must be between 0 and 1000000"))?;
+            let rx = match body.get("rx") { None => false, Some(Value::Bool(v)) => *v, _ => return Err(ApiError::bad("rx must be true or false")) };
+            let controlled = match body.get("controlled") { None => false, Some(Value::Bool(v)) => *v, _ => return Err(ApiError::bad("controlled must be true or false")) };
+            let id = db::add_medicine(conn, &name, generic.as_deref(), category.as_deref(), price_cents, reorder, rx, controlled)?;
+            audit(conn, ctx, &me, "medicine.add", &format!("medicine #{id}: {name}"));
+            created(json!({ "id": id, "name": name, "generic": generic, "category": category,
+                "price_cents": price_cents, "reorder_level": reorder, "rx": rx || controlled, "controlled": controlled }))
+        }
         (Method::Get, ["medicines"]) => {
             need(conn, ctx, &me, Role::Assistant, "medicines")?;
             let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
@@ -654,6 +672,21 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
                     })
                     .collect(),
             ))
+        }
+        (Method::Post, ["stock", "count"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "stock.count")?;
+            let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
+            let body = read_json(req)?;
+            let medicine = text_field(&body, "medicine", 160)?.ok_or_else(|| ApiError::bad("medicine is required"))?;
+            let batch = text_field(&body, "batch", 100)?.ok_or_else(|| ApiError::bad("batch number is required"))?;
+            let counted = body.get("counted").and_then(Value::as_i64)
+                .filter(|n| (0..=1_000_000).contains(n))
+                .ok_or_else(|| ApiError::bad("counted quantity must be between 0 and 1000000"))?;
+            let note = text_field(&body, "note", 300)?.unwrap_or_default();
+            let result = db::count_stock(conn, br, Some(&me), &medicine, &batch, counted, &note, ctx.today)?;
+            audit(conn, ctx, &me, "stock.count", &format!("{medicine} batch {batch}: {} -> {counted}", result.system_qty));
+            ok(json!({ "system_qty": result.system_qty, "counted": result.counted,
+                "delta": result.delta, "unexplained": result.unexplained }))
         }
         (Method::Get, ["stock"]) => {
             need(conn, ctx, &me, Role::Assistant, "stock")?;
