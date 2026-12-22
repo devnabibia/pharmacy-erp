@@ -372,6 +372,20 @@ mod tests {
     }
 
     #[test]
+    fn backup_integrity_checks_foreign_key_relationships() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             CREATE TABLE parent(id INTEGER PRIMARY KEY);
+             CREATE TABLE child(parent_id INTEGER REFERENCES parent(id));
+             INSERT INTO child(parent_id) VALUES (99);"
+        ).unwrap();
+        assert!(verify_foreign_keys(&conn, "test database").unwrap_err().to_string().contains("foreign-key check"));
+        conn.execute("DELETE FROM child", []).unwrap();
+        assert!(verify_foreign_keys(&conn, "clean database").is_ok());
+    }
+
+    #[test]
     fn csv_quoting_and_formula_guard() {
         assert_eq!(csv_row(vec![text("a,b"), text("say \"hi\""), text("plain")]), "\"a,b\",\"say \"\"hi\"\"\",plain");
         assert_eq!(csv_row(vec![text("=SUM(A1)"), text("+1"), text("@x"), text("-5 mg")]), "'=SUM(A1),'+1,'@x,'-5 mg");
