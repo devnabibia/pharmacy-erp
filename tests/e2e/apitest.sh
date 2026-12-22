@@ -30,6 +30,11 @@ PHIL=$(login phil phil-pin-1); AMY=$(login amy amy-pin-1); ESTHER=$(login esther
 check "tokens are 64 hex chars"          "64" "${#PHIL}"
 A() { echo "Authorization: Bearer $1"; }
 check "me (phil)"                        "pharmacist MAIN" "$(curl -s -H "$(A $PHIL)" $U/api/me | j 'd["role"]+" "+d["branch"]')"
+check "pharmacist can read receipt profile" "200" "$(code -H "$(A $PHIL)" $U/api/pharmacy/profile)"
+check "pharmacist cannot edit receipt profile" "403" "$(code -X PUT -H "$(A $PHIL)" $U/api/pharmacy/profile -d '{"pharmacy_name":"Blocked Pharmacy"}')"
+check "admin can save pharmacy receipt profile" "200" "$(code -X PUT -H "$(A $GRACE)" $U/api/pharmacy/profile -d '{"pharmacy_name":"Nabibia Community Pharmacy","address":"Kisumu","phone":"+254700000000","kra_pin":"P000000000X","license_no":"PPB-TEST","receipt_footer":"Thank you"}')"
+check "receipt profile persists" "Nabibia Community Pharmacy" "$(curl -s -H "$(A $PHIL)" $U/api/pharmacy/profile | j 'd["pharmacy_name"]')"
+
 
 # --- reads, scoped to branch
 check "medicines at MAIN"                "200" "$(code -H "$(A $PHIL)" $U/api/medicines)"
