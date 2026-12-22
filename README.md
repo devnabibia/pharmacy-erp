@@ -84,7 +84,7 @@ demoted or deactivated.
     pharmacy report by-staff                       # sales and refunds per person
 
 **What accounts do and do not protect.** They give *accountability* and stop casual misuse. PINs are stored
-salted and iterated-SHA-256 hashed, fine for a local gate with lockout. Anyone who can read or write the `.db`
+salted and hashed with PBKDF2-HMAC-SHA256 (600,000 iterations in production builds), with lockout. Legacy hashes are upgraded after a successful login. Anyone who can read or write the `.db`
 file directly bypasses the program: protect the file and the computer (disk encryption, OS permissions). The audit
 chain detects edits/deletions *within* the log but not removal of the very latest entries, so keep periodic
 off-machine backups.
@@ -230,7 +230,7 @@ Render disk snapshots are not a substitute for application-consistent SQLite bac
 
 A counter screen for selling (with live allergy/interaction warnings, pharmacist override, keyboard-wedge barcode scanning and printable receipts), medicine catalogue,
 batch stock, physical stock counts, manual adjustments and alerts with pharmacist-only expired-stock write-offs, customers and allergies, sales with returns, purchasing, supplier invoices
-and payments, and the daily report. Staff creation, PIN recovery, branch lifecycle management, and an admin-managed pharmacy profile for receipt name, address, contacts, KRA PIN, licence number and footer are available in the browser; CSV exports and backups remain command-line operations. It uses
+and payments, and the daily report. Staff creation, PIN recovery, branch lifecycle management, an admin-managed pharmacy receipt profile, and an admin audit-log viewer with hash-chain verification are available in the browser. CSV exports and backups remain command-line operations. It uses
 the same accounts, roles, branch rules, lockout and audit log as the CLI, and enforces them **on the server**, not in the page.
 
 **Security.** There is no TLS in the program.
