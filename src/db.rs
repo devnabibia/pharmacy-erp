@@ -415,11 +415,11 @@ pub fn list_medicines(conn: &Connection, branch: Option<i64>, query: Option<&str
                             AND (?3 IS NULL OR b.branch_id = ?3)), 0),
                 m.controlled, m.barcode
          FROM medicines m
-         WHERE m.name LIKE ?1 OR m.generic_name LIKE ?1 OR m.category LIKE ?1
+         WHERE m.name LIKE ?1 OR m.generic_name LIKE ?1 OR m.category LIKE ?1 OR m.barcode = ?4
          ORDER BY m.name",
     )?;
     let rows = st
-        .query_map(params![like, today.to_string(), branch], |r| {
+        .query_map(params![like, today.to_string(), branch, query.unwrap_or("")], |r| {
             Ok(MedicineRow {
                 id: r.get(0)?,
                 name: r.get(1)?,
