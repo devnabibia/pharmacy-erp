@@ -1,6 +1,6 @@
-//! Web interface and REST API for the counter: sell, look up stock, alerts, customers and
-//! allergies, returns and the daily report. (Purchasing, invoices, staff administration,
-//! exports and backups stay on the command line.)
+//! Web interface and REST API for the counter: catalogue, sales, batch stock counts, alerts,
+//! customers and allergies, returns, purchasing, supplier invoices and the daily report.
+//! Staff/branch administration, exports and backups stay on the command line.
 //!
 //! Security model, in short:
 //!  * Listens on localhost only unless `--allow-remote` is given: there is no TLS here, so
