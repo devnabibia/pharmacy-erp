@@ -199,8 +199,10 @@ pub fn backup_all(registry: &Connection, registry_path: &Path, root: &Path, dest
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(destination, fs::Permissions::from_mode(0o700))
-            .context("cannot restrict backup directory permissions")?;
+        if let Err(error) = fs::set_permissions(destination, fs::Permissions::from_mode(0o700)) {
+            let _ = fs::remove_dir(destination);
+            return Err(error).context("cannot restrict backup directory permissions");
+        }
     }
     let dest = destination.canonicalize().context("cannot resolve backup directory")?;
     if dest.starts_with(&root) || root.starts_with(&dest) || dest == registry_path.parent().unwrap_or(Path::new("/")) {
