@@ -231,6 +231,11 @@ async function login(w, user, pin) {
   click(withText(w, 'button', 'Add staff'));
   await waitFor(() => withText(w, 'tbody tr', 'webuser'), 'new staff account appears');
   ok(true, 'admin creates a staff account and assigns a branch in the browser');
+  click(await waitFor(() => withText(w, 'nav button', 'Audit log'), 'admin audit log tab'));
+  await waitFor(() => withText(w, 'h2', 'Audit log'), 'audit log screen');
+  await waitFor(() => withText(w, '.note.good', 'Audit chain verified'), 'audit integrity status');
+  ok(!!withText(w, 'tbody tr', 'pharmacy.profile.update'),
+    'admin audit screen shows the pharmacy profile update');
   w.close();
 
   // ---------------- dead token ----------------
