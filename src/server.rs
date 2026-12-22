@@ -682,6 +682,19 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
                     .collect(),
             ))
         }
+        (Method::Post, ["stock", "write-off-expired"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "stock.write_off")?;
+            let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
+            let removed = db::write_off_expired(conn, br, Some(&me), ctx.today)?;
+            let total_units: i64 = removed.iter().map(|e| e.quantity).sum();
+            let items: Vec<Value> = removed.iter().map(|e| json!({
+                "medicine": e.medicine, "batch": e.batch_no, "expiry": e.expiry, "quantity": e.quantity
+            })).collect();
+            audit(conn, ctx, &me, "stock.write_off_expired", &format!(
+                "{} expired batches, {} units", removed.len(), total_units
+            ));
+            ok(json!({ "items": items, "batches": removed.len(), "total_units": total_units }))
+        }
         (Method::Post, ["stock", "count"]) => {
             need(conn, ctx, &me, Role::Pharmacist, "stock.count")?;
             let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
