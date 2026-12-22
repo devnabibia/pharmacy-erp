@@ -452,6 +452,35 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
     }
 
     match (&method, segs.as_slice()) {
+        (Method::Get, ["branches"]) => {
+            need(conn, ctx, &me, Role::Admin, "branch.list")?;
+            let rows = branches::list_branches(conn)?;
+            audit(conn, ctx, &me, "branch.list", &format!("listed {} branches", rows.len()));
+            ok(Value::Array(rows.into_iter().map(|b| json!({
+                "id": b.id, "code": b.code, "name": b.name, "active": b.active
+            })).collect()))
+        }
+        (Method::Post, ["branches"]) => {
+            need(conn, ctx, &me, Role::Admin, "branch.add")?;
+            let body = read_json(req)?;
+            let code = text_field(&body, "code", 12)?.ok_or_else(|| ApiError::bad("branch code is required"))?;
+            let name = text_field(&body, "name", 120)?.ok_or_else(|| ApiError::bad("branch name is required"))?;
+            let id = branches::add_branch(conn, &code, &name)?;
+            audit(conn, ctx, &me, "branch.add", &format!("branch {} ({})", code.to_uppercase(), name));
+            created(json!({ "id": id, "code": code.to_uppercase(), "name": name, "active": true }))
+        }
+        (Method::Post, ["branches", code, "close"]) => {
+            need(conn, ctx, &me, Role::Admin, "branch.close")?;
+            branches::set_active(conn, code, false)?;
+            audit(conn, ctx, &me, "branch.close", &format!("closed branch {}", code.to_uppercase()));
+            ok(json!({ "code": code.to_uppercase(), "active": false }))
+        }
+        (Method::Post, ["branches", code, "open"]) => {
+            need(conn, ctx, &me, Role::Admin, "branch.open")?;
+            branches::set_active(conn, code, true)?;
+            audit(conn, ctx, &me, "branch.open", &format!("reopened branch {}", code.to_uppercase()));
+            ok(json!({ "code": code.to_uppercase(), "active": true }))
+        }
         (Method::Get, ["staff"]) => {
             need(conn, ctx, &me, Role::Admin, "staff.list")?;
             let rows = staff::list_staff(conn)?;
