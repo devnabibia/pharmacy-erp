@@ -402,6 +402,11 @@ async function viewSales(main) {
 // ---------- staff administration ----------
 async function viewStaff(main) {
   const msg = h('div'), list = h('div');
+  const staffUsername = h('input', { placeholder: 'Username' });
+  const staffFullName = h('input', { placeholder: 'Full name' });
+  const staffRole = h('select', {}, h('option', { value: 'assistant' }, 'Assistant'), h('option', { value: 'pharmacist' }, 'Pharmacist'), h('option', { value: 'admin' }, 'Admin'));
+  const staffPin = h('input', { type: 'password', placeholder: 'Temporary PIN (min 6)', autocomplete: 'new-password' });
+  const staffBranch = h('select', {}, h('option', { value: '' }, 'Any branch'));
   const branchMsg = h('div'), branchList = h('div');
   const branchCode = h('input', { placeholder: 'Branch code (e.g. NAI)' });
   const branchName = h('input', { placeholder: 'Branch name' });
@@ -426,6 +431,7 @@ async function viewStaff(main) {
   }
   async function loadBranches() {
     const rows = await api('GET', 'branches');
+    staffBranch.replaceChildren(h('option', { value: '' }, 'Any branch'), ...rows.filter((b) => b.active).map((b) => h('option', { value: b.code }, b.code + ' — ' + b.name)));
     branchList.replaceChildren(table(['Code', 'Branch', 'Status', 'Action'], rows.map((b) => {
       const action = h('button', { class: 'secondary', onclick: async () => {
         if (b.active && !window.confirm('Close ' + b.code + ' (' + b.name + ')? It must have no stock and no active staff assigned.')) return;
@@ -438,6 +444,19 @@ async function viewStaff(main) {
       return tr([b.code, b.name, b.active ? 'Open' : 'Closed', action]);
     })));
   }
+  async function addStaff() {
+    msg.replaceChildren();
+    if (staffPin.value.length < 6) { msg.replaceChildren(note('bad', 'Temporary PIN must be at least 6 characters.')); return; }
+    try {
+      await api('POST', 'staff', {
+        username: staffUsername.value.trim(), full_name: staffFullName.value.trim(),
+        role: staffRole.value, pin: staffPin.value, branch: staffBranch.value || null
+      });
+      staffUsername.value = ''; staffFullName.value = ''; staffPin.value = '';
+      msg.replaceChildren(note('good', 'Staff account created. Deliver the temporary PIN securely.'));
+      await load();
+    } catch (e) { msg.replaceChildren(note('bad', e.message)); }
+  }
   async function addBranch() {
     branchMsg.replaceChildren();
     try {
@@ -448,7 +467,10 @@ async function viewStaff(main) {
     } catch (e) { branchMsg.replaceChildren(note('bad', e.message)); }
   }
   main.append(
-    h('div', { class: 'card' }, h('h2', {}, 'Staff accounts'), h('p', { class: 'muted' }, 'Only pharmacy admins can reset staff PINs. Verify the staff member’s identity before issuing a new temporary PIN. Resetting a PIN ends all their active sessions.'), list, msg),
+    h('div', { class: 'card' }, h('h2', {}, 'Staff accounts'),
+      h('p', { class: 'muted' }, 'Create staff accounts with a temporary PIN. Only pharmacy admins can reset PINs; deliver credentials securely and ask staff to keep them private.'),
+      h('div', { class: 'row' }, staffUsername, staffFullName, staffRole, staffBranch, staffPin, h('button', { class: 'primary', onclick: addStaff }, 'Add staff')),
+      list, msg),
     h('div', { class: 'card' }, h('h2', {}, 'Branch management'),
       h('p', { class: 'muted' }, 'Create branches and manage their availability. A branch can only be closed after its stock is cleared and active staff are reassigned.'),
       h('div', { class: 'row' }, branchCode, branchName, h('button', { class: 'primary', onclick: addBranch }, 'Add branch')),
