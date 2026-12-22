@@ -5,7 +5,7 @@ cd "$(dirname "$0")" || exit 2
 BIN=$(realpath "${BIN:-../../target/release/pharmacy}"); WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 export BIN DB="$WORK/cli.db"
-./seed.sh 2>/dev/null || { echo "seeding failed"; exit 2; }
+./seed.sh || { echo "seeding failed"; exit 2; }
 
 pass=0; fail=0
 as()    { local u=$1 p=$2; shift 2; PHARMACY_USER=$u PHARMACY_PIN=$p "$BIN" --db "$DB" --today 2026-12-19 "$@" 2>&1; }
