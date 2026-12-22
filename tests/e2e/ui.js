@@ -166,6 +166,28 @@ async function login(w, user, pin) {
   ok(!$(w, 'input[placeholder^="Pharmacist: reason"]'), 'assistant is offered NO override box');
   w.close();
 
+  // ---------------- administrator branch management ----------------
+  w = await open((win) => { win.confirm = () => true; });
+  await login(w, 'grace', 'admin-pin-1');
+  await waitFor(() => $(w, 'header') && $(w, 'header').textContent.includes('grace (admin)'), 'admin header');
+  const branchPicker = $$(w, 'select').find((sel) => sel.textContent.includes('Choose branch'));
+  type(w, branchPicker, 'MAIN');
+  click(await waitFor(() => withText(w, 'nav button', 'Staff'), 'admin staff tab'));
+  await waitFor(() => withText(w, 'h2', 'Branch management'), 'branch management panel');
+  type(w, $(w, 'input[placeholder="Branch code (e.g. NAI)"]'), 'NEW');
+  type(w, $(w, 'input[placeholder="Branch name"]'), 'New Branch');
+  click(withText(w, 'button', 'Add branch'));
+  await waitFor(() => withText(w, 'tbody tr', 'NEW'), 'new branch appears');
+  ok(true, 'admin creates a branch from the browser');
+  let newBranchRow = () => withText(w, 'tbody tr', 'NEW');
+  click(newBranchRow().querySelector('button'));
+  await waitFor(() => newBranchRow() && newBranchRow().textContent.includes('Closed'), 'branch closed');
+  ok(true, 'admin closes an empty branch from the browser');
+  click(newBranchRow().querySelector('button'));
+  await waitFor(() => newBranchRow() && newBranchRow().textContent.includes('Open'), 'branch reopened');
+  ok(true, 'admin reopens a branch from the browser');
+  w.close();
+
   // ---------------- dead token ----------------
   w = await open((win) => win.sessionStorage.setItem('token', 'not-a-real-token'));
   await waitFor(() => $(w, 'input[placeholder=Username]'), 'login shown for a dead token');
