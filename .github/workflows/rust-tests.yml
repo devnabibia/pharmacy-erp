@@ -40,3 +40,7 @@ jobs:
         run: bash tests/e2e/run.sh
       - name: Check web application JavaScript syntax
         run: node --check web/app.js && node --check web/control.js
+      - name: Validate Render deployment configuration
+        run: |
+          bash -n scripts/render-start.sh
+          ruby -e 'require "yaml"; config = YAML.load_file("render.yaml"); abort "expected one disk-backed web service" unless config.fetch("services").length == 1 && config["services"][0]["type"] == "web" && config["services"][0].key?("disk")'
