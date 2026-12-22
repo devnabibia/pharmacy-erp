@@ -78,6 +78,21 @@ check "ELD sees its own reorder level"   "77" "$(curl -s --max-time 8 -H "$(A $E
 check "MAIN still sees the default"      "20" "$(curl -s --max-time 8 -H "$(A $PHIL)" "$U/api/medicines?q=Parac" | j 'd[0]["reorder_level"]')"
 check "alerts carry the branch"          "ELD" "$(curl -s --max-time 8 -H "$(A $ESTHER)" $U/api/alerts | j 'd["low_stock"][0]["branch"]')"
 
+# --- browser purchasing and supplier finance API
+check "pharmacist can list suppliers"     "200" "$(code -H "$(A $PHIL)" $U/api/suppliers)"
+check "assistant cannot list suppliers"   "403" "$(code -H "$(A $AMY)" $U/api/suppliers)"
+PO=$(curl -s -X POST -H "$(A $PHIL)" $U/api/purchase-orders -d '{"supplier":"Kisumu Wholesale","note":"E2E purchase"}' | j 'd["id"]')
+check "purchase order created"            "true" "$([ -n "$PO" ] && echo true || echo false)"
+check "add purchase order line"           "200" "$(code -X POST -H "$(A $PHIL)" $U/api/purchase-orders/$PO/lines -d '{"medicine":"Paracetamol 500mg","qty":2,"unit_cost":"2.60"}')"
+check "send purchase order"               "200" "$(code -X POST -H "$(A $PHIL)" $U/api/purchase-orders/$PO/send -d '{}')"
+check "receive goods into batch"          "200" "$(code -X POST -H "$(A $PHIL)" $U/api/purchase-orders/$PO/receive -d '{"lines":[{"medicine":"Paracetamol 500mg","qty":2,"batch":"PO-E2E-1","expiry":"2028-06-30"}]}')"
+check "purchase order fully received"     "received" "$(curl -s -H "$(A $PHIL)" $U/api/purchase-orders/$PO | j 'd["status"]')"
+INV=$(curl -s -X POST -H "$(A $PHIL)" $U/api/supplier-invoices -d "{\"supplier\":\"Kisumu Wholesale\",\"invoice_no\":\"E2E-INV-1\",\"amount\":\"5.20\",\"issued_on\":\"2026-12-19\",\"due_on\":\"2027-01-18\",\"po_id\":$PO}" | j 'd["id"]')
+check "supplier invoice recorded"         "true" "$([ -n "$INV" ] && echo true || echo false)"
+check "record partial supplier payment"   "200" "$(code -X POST -H "$(A $PHIL)" $U/api/supplier-invoices/$INV/payments -d '{"amount":"2.00","method":"mobile","reference":"E2E-MPESA"}')"
+check "invoice balance updated"           "320" "$(curl -s -H "$(A $PHIL)" $U/api/supplier-invoices/$INV | j 'd["balance_cents"]')"
+check "overpayment rejected"              "400" "$(code -X POST -H "$(A $PHIL)" $U/api/supplier-invoices/$INV/payments -d '{"amount":"4.00","method":"cash"}')"
+
 # --- returns
 check "pharmacist return"                "201" "$(code -X POST -H "$(A $PHIL)" $U/api/sales/$SID/returns -d '{"items":[{"medicine":"Amoxicillin 500mg","qty":1}],"reason":"test"}')"
 check "cannot over-return"               "400" "$(code -X POST -H "$(A $PHIL)" $U/api/sales/$SID/returns -d '{"items":[{"medicine":"Amoxicillin 500mg","qty":1}],"reason":"again"}')"
