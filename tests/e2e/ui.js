@@ -183,6 +183,8 @@ async function login(w, user, pin) {
   w = await open((win) => { win.confirm = () => true; });
   await login(w, 'grace', 'admin-pin-1');
   await waitFor(() => $(w, 'header') && $(w, 'header').textContent.includes('grace (admin)'), 'admin header');
+  const branchPicker = $(w, 'select').find((sel) => sel.textContent.includes('Choose branch'));
+  type(w, branchPicker, 'MAIN');
   click(await waitFor(() => withText(w, 'nav button', 'Pharmacy profile'), 'admin pharmacy profile tab'));
   await waitFor(() => withText(w, 'h2', 'Pharmacy profile'), 'pharmacy profile form');
   type(w, $('input[aria-label="Pharmacy / business name"]'), 'Nabibia Community Pharmacy');
@@ -206,8 +208,6 @@ async function login(w, user, pin) {
     'printed sale receipt includes pharmacy identity and configured footer');
 
 
-  const branchPicker = $$(w, 'select').find((sel) => sel.textContent.includes('Choose branch'));
-  type(w, branchPicker, 'MAIN');
   click(await waitFor(() => withText(w, 'nav button', 'Staff'), 'admin staff tab'));
   await waitFor(() => withText(w, 'h2', 'Branch management'), 'branch management panel');
   type(w, $(w, 'input[placeholder="Branch code (e.g. NAI)"]'), 'NEW');
