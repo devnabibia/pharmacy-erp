@@ -262,7 +262,8 @@ async function viewCatalog(main) {
 // ---------- stock / alerts ----------
 async function viewStock(main) {
   const rows = await api('GET', 'stock');
-  const batch = h('select', {}, rows.map((b) => h('option', { value: b.medicine + '::' + b.batch }, b.medicine + ' — ' + b.batch + ' (system: ' + b.quantity + ')')));
+  const options = () => rows.map((b) => h('option', { value: b.medicine + '::' + b.batch }, b.medicine + ' — ' + b.batch + ' (system: ' + b.quantity + ')'));
+  const batch = h('select', {}, options());
   const counted = h('input', { type: 'number', min: '0', placeholder: 'Counted quantity' });
   const reason = h('input', { placeholder: 'Stock count note (optional)' });
   const msg = h('div');
@@ -277,12 +278,34 @@ async function viewStock(main) {
       batch.replaceChildren(...fresh.map((b) => h('option', { value: b.medicine + '::' + b.batch }, b.medicine + ' — ' + b.batch + ' (system: ' + b.quantity + ')')));
     } catch (e) { msg.replaceChildren(note('bad', e.message)); }
   };
+  const adjustBatch = h('select', {}, options());
+  const delta = h('input', { type: 'number', placeholder: 'Change in quantity (e.g. -3)' });
+  const adjustmentReason = h('input', { placeholder: 'Reason (required)' });
+  const adjustmentMsg = h('div');
+  const adjust = async () => {
+    const change = Number(delta.value);
+    if (!adjustBatch.value) { adjustmentMsg.replaceChildren(note('bad', 'Choose a stock batch.')); return; }
+    if (!Number.isInteger(change) || change === 0) { adjustmentMsg.replaceChildren(note('bad', 'Enter a non-zero whole-number adjustment.')); return; }
+    if (!adjustmentReason.value.trim()) { adjustmentMsg.replaceChildren(note('bad', 'A reason is required.')); return; }
+    const [medicine, batchNo] = adjustBatch.value.split('::');
+    try {
+      const result = await api('POST', 'stock/adjust', { medicine, batch: batchNo, delta: change, reason: adjustmentReason.value });
+      adjustmentMsg.replaceChildren(note('good', 'Stock adjusted by ' + (result.delta > 0 ? '+' : '') + result.delta + '. Remaining quantity: ' + result.quantity + '.'));
+      delta.value = ''; adjustmentReason.value = '';
+      showApp();
+    } catch (e) { adjustmentMsg.replaceChildren(note('bad', e.message)); }
+  };
   const panels = [h('div', { class: 'card' }, h('h2', {}, 'Stock by batch'),
     table(['Medicine', 'Batch', 'Expiry', 'Qty'], rows.map((b) => tr([b.medicine, b.batch, b.expiry + (b.expired ? '  EXPIRED' : ''), b.quantity], null, [3])), { num: [3] }))];
-  if (atLeast('pharmacist')) panels.push(
-    h('div', { class: 'card' }, h('h2', {}, 'Physical stock count'),
-      h('p', { class: 'muted' }, 'Choose a batch and enter the quantity physically counted. Differences are recorded in the stock ledger.'),
-      h('div', { class: 'row' }, batch, counted, reason, h('button', { class: 'primary', disabled: rows.length === 0, onclick: count }, 'Save stock count')), msg));
+  if (atLeast('pharmacist')) {
+    panels.push(
+      h('div', { class: 'card' }, h('h2', {}, 'Physical stock count'),
+        h('p', { class: 'muted' }, 'Choose a batch and enter the quantity physically counted. Differences are recorded in the stock ledger.'),
+        h('div', { class: 'row' }, batch, counted, reason, h('button', { class: 'primary', disabled: rows.length === 0, onclick: count }, 'Save stock count')), msg),
+      h('div', { class: 'card' }, h('h2', {}, 'Manual stock adjustment'),
+        h('p', { class: 'muted' }, 'Record damaged, missing or corrected stock. Every change needs a reason and is added to the stock ledger. Use a negative number to remove stock.'),
+        h('div', { class: 'row' }, adjustBatch, delta, adjustmentReason, h('button', { class: 'danger', disabled: rows.length === 0, onclick: adjust }, 'Save adjustment')), adjustmentMsg));
+  }
   main.append(...panels);
 }
 async function viewAlerts(main) {
