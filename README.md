@@ -181,7 +181,7 @@ copy it over `pharmacy.db`**. It contains patient data and PIN hashes: keep it s
 
 A counter screen for selling (with live allergy/interaction warnings, pharmacist override and keyboard-wedge barcode scanning), medicine catalogue,
 batch stock, physical stock counts, manual adjustments and alerts with pharmacist-only expired-stock write-offs, customers and allergies, sales with returns, purchasing, supplier invoices
-and payments, and the daily report. Staff/branch administration, exports and backups stay on the command line. It uses
+and payments, and the daily report. Staff account creation/assignment, exports and backups stay on the command line; the browser supports staff PIN recovery and branch lifecycle management. It uses
 the same accounts, roles, branch rules, lockout and audit log as the CLI, and enforces them **on the server**, not in the page.
 
 **Security.** There is no TLS in the program.
@@ -202,6 +202,7 @@ REST endpoints (JSON; send `Authorization: Bearer <token>`; admins without a bra
 |---|---|---|
 | `POST /api/login` `{username,pin}` | none | returns `{token, me}` |
 | `POST /api/logout`, `GET /api/me` | any | end session / who am I (includes today's date and open branches) |
+| `GET/POST /api/branches`, `POST /api/branches/:code/close`, `POST .../open` | admin | list, create, close and reopen branches; closing checks for remaining stock and active staff |
 | `GET /api/medicines?q=`, `GET /api/stock?q=`, `GET /api/alerts?days=` | assistant | catalogue and stock at your branch |
 | `POST /api/medicines` `{name,price,reorder_level,generic?,category?,barcode?,rx?,controlled?}` | pharmacist | register a medicine |
 | `POST /api/stock/count` `{medicine,batch,counted,note?}` | pharmacist | record a physical count and reconcile the ledger |
