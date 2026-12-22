@@ -7,7 +7,7 @@
 
 use anyhow::{bail, Context, Result};
 use clap::ValueEnum;
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
@@ -446,18 +446,23 @@ pub fn log(
     action: &str,
     detail: &str,
 ) -> Result<()> {
-    let prev: String = conn
+    // Multiple HTTP workers use separate SQLite connections. Lock the write
+    // transaction before reading the previous hash so concurrent audit writes
+    // cannot fork the chain from the same predecessor.
+    let tx = conn.unchecked_transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let prev: String = tx
         .query_row("SELECT hash FROM audit_log ORDER BY id DESC LIMIT 1", [], |r| r.get(0))
         .optional()?
         .unwrap_or_else(|| "genesis".to_string());
     let sid = staff.map(|s| s.id);
     let uname = staff.map(|s| s.username.as_str()).or(username).unwrap_or("(setup)");
     let hash = chain_hash(&prev, at, sid, uname, action, detail);
-    conn.execute(
+    tx.execute(
         "INSERT INTO audit_log (at, staff_id, username, action, detail, prev_hash, hash)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![at, sid, uname, action, detail, prev, hash],
     )?;
+    tx.commit()?;
     Ok(())
 }
 
