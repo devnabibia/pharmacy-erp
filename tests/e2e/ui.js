@@ -96,11 +96,10 @@ async function login(w, user, pin) {
   type(w, $(w, 'input[placeholder^="Generic name"]'), 'Cetirizine');
   type(w, $(w, 'input[placeholder^="Category"]'), 'Antihistamine');
   type(w, $(w, 'input[placeholder^="Selling price"]'), '12.50');
+  type(w, $(w, 'input[placeholder="Barcode (optional)"]'), 'CET-UI-001');
   click(withText(w, 'button', 'Add medicine'));
   await waitFor(() => withText(w, 'td', 'Cetirizine UI 10mg'), 'new medicine in catalogue');
   ok(true, 'pharmacist registers a medicine from the browser');
-
-  type(w, $(w, 'input[placeholder="Barcode (optional)"]'), 'CET-UI-001');
 
   click(withText(w, 'nav button', 'Stock'));
   await waitFor(() => withText(w, 'h2', 'Physical stock count'), 'physical stock count form');
