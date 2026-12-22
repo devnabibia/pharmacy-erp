@@ -9,7 +9,7 @@ const BRANCH_KEY = 'pharmacy-branch:' + (TENANT_SLUG || 'legacy');
 const S = {
   token: sessionStorage.getItem(TOKEN_KEY),
   branch: sessionStorage.getItem(BRANCH_KEY) || '',
-  me: null, tab: 'sell', cart: [], customers: [], medicines: [], timer: null,
+  me: null, profile: null, tab: 'sell', cart: [], customers: [], medicines: [], timer: null,
 };
 const money = (c) => (c / 100).toFixed(2);
 function downloadCsv(filename, headers, rows) {
@@ -85,7 +85,7 @@ function showLogin(message) {
 
 // ---------- shell ----------
 const TABS = [['sell', 'Sell', 'assistant'], ['catalog', 'Medicines', 'pharmacist'], ['stock', 'Stock', 'assistant'], ['alerts', 'Alerts', 'assistant'],
-  ['customers', 'Customers', 'assistant'], ['sales', 'Sales', 'assistant'], ['purchasing', 'Purchasing', 'pharmacist'], ['report', 'Report', 'pharmacist'], ['staff', 'Staff', 'admin']];
+  ['customers', 'Customers', 'assistant'], ['sales', 'Sales', 'assistant'], ['purchasing', 'Purchasing', 'pharmacist'], ['report', 'Report', 'pharmacist'], ['staff', 'Staff', 'admin'], ['profile', 'Pharmacy profile', 'admin']];
 
 function showApp() {
   const nav = h('nav', {}, TABS.filter((t) => atLeast(t[2])).map(([id, label]) =>
@@ -93,7 +93,7 @@ function showApp() {
   const header = h('header', {}, h('strong', {}, 'Pharmacy'), nav, whoBox());
   const main = h('main');
   root.replaceChildren(header, main);
-  const views = { sell: viewSell, catalog: viewCatalog, stock: viewStock, alerts: viewAlerts, customers: viewCustomers, sales: viewSales, purchasing: viewPurchasing, report: viewReport, staff: viewStaff };
+  const views = { sell: viewSell, catalog: viewCatalog, stock: viewStock, alerts: viewAlerts, customers: viewCustomers, sales: viewSales, purchasing: viewPurchasing, report: viewReport, staff: viewStaff, profile: viewPharmacyProfile };
   if (S.me.role === 'admin' && !S.me.branch && S.me.branches.length > 1 && !S.branch) {
     main.append(note('warn', 'Choose a branch (top right) to continue.'));
     return;
@@ -639,6 +639,39 @@ async function viewPurchasing(main) {
         invoiceList)),
     poDetail, msg);
   await refresh();
+}
+
+// ---------- pharmacy profile ----------
+async function viewPharmacyProfile(main) {
+  const profile = await api('GET', 'pharmacy/profile');
+  const fields = [
+    ['pharmacy_name', 'Pharmacy / business name', 120],
+    ['address', 'Physical address', 240],
+    ['phone', 'Phone number', 40],
+    ['email', 'Email address', 120],
+    ['kra_pin', 'KRA PIN', 40],
+    ['license_no', 'Pharmacy licence number', 80],
+    ['receipt_footer', 'Receipt footer message', 240],
+  ];
+  const controls = {};
+  const msg = h('div');
+  const form = h('div', { class: 'card' }, h('h2', {}, 'Pharmacy profile'),
+    h('p', { class: 'muted' }, 'These details appear on printed sales receipts. Enter the official business details verified by your pharmacy.'),
+    ...fields.map(([key, label, max]) => {
+      const control = h('input', { value: profile[key] || '', maxlength: max, placeholder: label, 'aria-label': label });
+      controls[key] = control;
+      return h('label', { class: 'field' }, h('span', {}, label), control);
+    }),
+    h('button', { class: 'primary', onclick: async () => {
+      const button = form.querySelector('button');
+      button.disabled = true;
+      try {
+        S.profile = await api('PUT', 'pharmacy/profile', Object.fromEntries(fields.map(([key]) => [key, controls[key].value.trim()])));
+        msg.replaceChildren(note('good', 'Pharmacy profile saved. New receipts will use these details.'));
+      } catch (e) { msg.replaceChildren(note('bad', e.message)); }
+      finally { button.disabled = false; }
+    } }, 'Save pharmacy profile'), msg);
+  main.append(form);
 }
 
 // ---------- report ----------
