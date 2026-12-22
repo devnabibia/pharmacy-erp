@@ -652,9 +652,18 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
                 .ok_or_else(|| ApiError::bad("reorder_level must be between 0 and 1000000"))?;
             let rx = match body.get("rx") { None => false, Some(Value::Bool(v)) => *v, _ => return Err(ApiError::bad("rx must be true or false")) };
             let controlled = match body.get("controlled") { None => false, Some(Value::Bool(v)) => *v, _ => return Err(ApiError::bad("controlled must be true or false")) };
+            let barcode = text_field(&body, "barcode", 64)?.filter(|v| !v.trim().is_empty());
+            if let Some(code) = barcode.as_deref() {
+                if code.len() < 4 || !code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+                    return Err(ApiError::bad("barcode must be 4-64 letters, digits, hyphens or underscores"));
+                }
+                let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM medicines WHERE barcode = ?1)", [code], |r| r.get(0))?;
+                if exists { return Err(ApiError::bad("barcode is already assigned to another medicine")); }
+            }
             let id = db::add_medicine(conn, &name, generic.as_deref(), category.as_deref(), price_cents, reorder, rx, controlled)?;
+            if let Some(code) = barcode.as_deref() { db::set_medicine_barcode(conn, id, Some(code))?; }
             audit(conn, ctx, &me, "medicine.add", &format!("medicine #{id}: {name}"));
-            created(json!({ "id": id, "name": name, "generic": generic, "category": category,
+            created(json!({ "id": id, "name": name, "generic": generic, "category": category, "barcode": barcode,
                 "price_cents": price_cents, "reorder_level": reorder, "rx": rx || controlled, "controlled": controlled }))
         }
         (Method::Get, ["medicines"]) => {
@@ -665,7 +674,7 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
                 rows.into_iter()
                     .map(|m| {
                         json!({
-                            "id": m.id, "name": m.name, "generic": m.generic_name, "category": m.category,
+                            "id": m.id, "name": m.name, "generic": m.generic_name, "category": m.category, "barcode": m.barcode,
                             "price_cents": m.price_cents, "stock": m.in_stock, "reorder_level": m.reorder_level,
                             "type": if m.controlled { "controlled" } else if m.rx { "rx" } else { "otc" },
                         })
