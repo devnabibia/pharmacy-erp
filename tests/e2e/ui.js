@@ -12,7 +12,7 @@ async function waitFor(fn, what, ms = 5000) {
 async function open(pre) {
   const dom = await JSDOM.fromURL(BASE + '/', {
     runScripts: 'dangerously', resources: 'usable', pretendToBeVisual: true,
-    beforeParse(w) { w.fetch = (u, o) => fetch(new URL(u, BASE).href, o); if (pre) pre(w); },
+    beforeParse(w) { w.fetch = (u, o) => fetch(new URL(u, BASE).href, o); w.print = () => { w.__printCalled = true; }; if (pre) pre(w); },
   });
   return dom.window;
 }
@@ -65,6 +65,10 @@ async function login(w, user, pin) {
   const good = await waitFor(() => withText(w, '.note.good', 'Sale #'), 'sale success');
   ok(good.textContent.includes('Total 20.50'), 'override sale completes (' + good.textContent.trim() + ')');
   ok(!!withText(w, '.note.warn', 'Safety override: Prescriber confirmed'), 'receipt shows the safety override');
+  const printReceipt = withText(w, 'button', 'Print receipt');
+  ok(!!printReceipt, 'completed sale provides a receipt print action');
+  click(printReceipt);
+  ok(w.__printCalled === true, 'receipt print action opens the browser print flow');
   ok(!$(w, '#total') || $(w, '#total').textContent === '0.00', 'cart is cleared after the sale');
 
   click(withText(w, 'nav button', 'Sales'));
