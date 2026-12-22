@@ -249,12 +249,13 @@ async function viewCatalog(main) {
 
 // ---------- stock / alerts ----------
 async function viewStock(main) {
-  const [rows, medicines] = await Promise.all([api('GET', 'stock'), api('GET', 'medicines')]);
+  const rows = await api('GET', 'stock');
   const batch = h('select', {}, rows.map((b) => h('option', { value: b.medicine + '::' + b.batch }, b.medicine + ' — ' + b.batch + ' (system: ' + b.quantity + ')')));
   const counted = h('input', { type: 'number', min: '0', placeholder: 'Counted quantity' });
   const reason = h('input', { placeholder: 'Stock count note (optional)' });
   const msg = h('div');
   const count = async () => {
+    if (!batch.value) { msg.replaceChildren(note('bad', 'There are no stock batches to count.')); return; }
     const [medicine, batchNo] = batch.value.split('::');
     try {
       const r = await api('POST', 'stock/count', { medicine, batch: batchNo, counted: Number(counted.value), note: reason.value });
@@ -263,12 +264,13 @@ async function viewStock(main) {
       batch.replaceChildren(...fresh.map((b) => h('option', { value: b.medicine + '::' + b.batch }, b.medicine + ' — ' + b.batch + ' (system: ' + b.quantity + ')')));
     } catch (e) { msg.replaceChildren(note('bad', e.message)); }
   };
-  main.append(
-    h('div', { class: 'card' }, h('h2', {}, 'Stock by batch'),
-      table(['Medicine', 'Batch', 'Expiry', 'Qty'], rows.map((b) => tr([b.medicine, b.batch, b.expiry + (b.expired ? '  EXPIRED' : ''), b.quantity], null, [3])), { num: [3] })),
+  const panels = [h('div', { class: 'card' }, h('h2', {}, 'Stock by batch'),
+    table(['Medicine', 'Batch', 'Expiry', 'Qty'], rows.map((b) => tr([b.medicine, b.batch, b.expiry + (b.expired ? '  EXPIRED' : ''), b.quantity], null, [3])), { num: [3] }))];
+  if (atLeast('pharmacist')) panels.push(
     h('div', { class: 'card' }, h('h2', {}, 'Physical stock count'),
       h('p', { class: 'muted' }, 'Choose a batch and enter the quantity physically counted. Differences are recorded in the stock ledger.'),
-      h('div', { class: 'row' }, batch, counted, reason, h('button', { class: 'primary', onclick: count }, 'Save stock count')), msg));
+      h('div', { class: 'row' }, batch, counted, reason, h('button', { class: 'primary', disabled: rows.length === 0, onclick: count }, 'Save stock count')), msg));
+  main.append(...panels);
 }
 async function viewAlerts(main) {
   const a = await api('GET', 'alerts');
