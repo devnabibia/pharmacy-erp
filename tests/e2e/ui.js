@@ -183,6 +183,19 @@ async function login(w, user, pin) {
   w = await open((win) => { win.confirm = () => true; });
   await login(w, 'grace', 'admin-pin-1');
   await waitFor(() => $(w, 'header') && $(w, 'header').textContent.includes('grace (admin)'), 'admin header');
+  click(await waitFor(() => withText(w, 'nav button', 'Pharmacy profile'), 'admin pharmacy profile tab'));
+  await waitFor(() => withText(w, 'h2', 'Pharmacy profile'), 'pharmacy profile form');
+  type(w, $('input[aria-label="Pharmacy / business name"]'), 'Nabibia Community Pharmacy');
+  type(w, $('input[aria-label="Physical address"]'), 'Kisumu');
+  type(w, $('input[aria-label="Receipt footer message"]'), 'Thank you for choosing us');
+  click(withText(w, 'button', 'Save pharmacy profile'));
+  await waitFor(() => withText(w, '.note.good', 'Pharmacy profile saved'), 'profile saved');
+  const profileToken = w.sessionStorage.getItem('pharmacy-token:legacy');
+  const profileResponse = await fetch(BASE + '/api/pharmacy/profile', { headers: { Authorization: 'Bearer ' + profileToken } });
+  const savedProfile = await profileResponse.json();
+  ok(savedProfile.pharmacy_name === 'Nabibia Community Pharmacy' && savedProfile.address === 'Kisumu',
+    'admin pharmacy profile is saved for receipt branding');
+
   const branchPicker = $$(w, 'select').find((sel) => sel.textContent.includes('Choose branch'));
   type(w, branchPicker, 'MAIN');
   click(await waitFor(() => withText(w, 'nav button', 'Staff'), 'admin staff tab'));
