@@ -324,7 +324,7 @@ async function viewPurchasing(main) {
   const [suppliers, medicines, pos, invoices] = await Promise.all([
     api('GET', 'suppliers'), api('GET', 'medicines'), api('GET', 'purchase-orders'), api('GET', 'supplier-invoices')
   ]);
-  const msg = h('div'), poList = h('div'), poDetail = h('div'), invoiceList = h('div');
+  const msg = h('div'), supplierList = h('div'), poList = h('div'), poDetail = h('div'), invoiceList = h('div');
   const supplierName = h('input', { placeholder: 'Supplier name' });
   const supplierPhone = h('input', { placeholder: 'Phone (optional)' });
   const supplierSelect = h('select', {}, h('option', { value: '' }, 'Select supplier'),
@@ -341,6 +341,7 @@ async function viewPurchasing(main) {
   const invoicePo = h('input', { type: 'number', min: '1', placeholder: 'Linked PO ID (optional)' });
 
   async function refresh() {
+    supplierList.replaceChildren(table(['Supplier', 'Phone'], suppliers.map((s) => tr([s.name, s.phone || '']))));
     const [p, i] = await Promise.all([api('GET', 'purchase-orders'), api('GET', 'supplier-invoices')]);
     pos.splice(0, pos.length, ...p); invoices.splice(0, invoices.length, ...i);
     poList.replaceChildren(table(['PO', 'Supplier', 'Created', 'Lines', 'Total', 'Status'], pos.map((x) =>
@@ -353,6 +354,7 @@ async function viewPurchasing(main) {
     try {
       const s = await api('POST', 'suppliers', { name: supplierName.value, phone: supplierPhone.value || null });
       suppliers.push(s);
+      supplierList.replaceChildren(table(['Supplier', 'Phone'], suppliers.map((x) => tr([x.name, x.phone || '']))));
       supplierSelect.append(h('option', { value: s.name }, s.name));
       invoiceSupplier.append(h('option', { value: s.name }, s.name));
       supplierSelect.value = s.name; invoiceSupplier.value = s.name;
@@ -453,7 +455,7 @@ async function viewPurchasing(main) {
   main.append(
     h('div', { class: 'grid' },
       h('div', { class: 'card' }, h('h2', {}, 'Suppliers'), h('div', { class: 'row' }, supplierName, supplierPhone, h('button', { class: 'primary', onclick: addSupplier }, 'Add supplier')),
-        h('h3', {}, 'New purchase order'), h('div', { class: 'row' }, supplierSelect, poNote, h('button', { class: 'primary', onclick: createPO }, 'Create draft')),
+        supplierList, h('h3', {}, 'New purchase order'), h('div', { class: 'row' }, supplierSelect, poNote, h('button', { class: 'primary', onclick: createPO }, 'Create draft')),
         h('h3', {}, 'Purchase orders'), poList),
       h('div', { class: 'card' }, h('h2', {}, 'Supplier invoices'), h('div', { class: 'row' }, invoiceSupplier, invoiceNo, invoiceAmount),
         h('div', { class: 'row' }, invoiceIssued, invoiceDue, invoicePo, h('button', { class: 'primary', onclick: createInvoice }, 'Record invoice')),
