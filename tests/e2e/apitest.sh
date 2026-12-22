@@ -78,6 +78,9 @@ check "admin creates a branch" "201" "$(code -X POST -H "$(A $GRACE)" $U/api/bra
 check "new branch appears in branch list" "NEW" "$(curl -s -H "$(A $GRACE)" $U/api/branches | j '[x["code"] for x in d if x["code"] == "NEW"][0]')"
 check "admin closes an empty branch" "200" "$(code -X POST -H "$(A $GRACE)" $U/api/branches/NEW/close -d '{}')"
 check "admin reopens a branch" "200" "$(code -X POST -H "$(A $GRACE)" $U/api/branches/NEW/open -d '{}')"
+check "pharmacist cannot create staff" "403" "$(code -X POST -H "$(A $PHIL)" $U/api/staff -d '{"username":"blocked","full_name":"Blocked User","role":"assistant","pin":"blocked-pin"}')"
+check "admin creates a staff account" "201" "$(code -X POST -H "$(A $GRACE)" $U/api/staff -d '{"username":"webuser","full_name":"Web User","role":"assistant","pin":"web-pin-1","branch":"MAIN"}')"
+check "new staff account can sign in" "64" "${#$(login webuser web-pin-1)}"
 
 # --- per-branch reorder levels reach the API
 "$BIN" --db "$DB" --user grace --pin admin-pin-1 --branch ELD medicine reorder "Paracetamol 500mg" --level 77 >/dev/null 2>&1
