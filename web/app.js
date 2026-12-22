@@ -12,6 +12,14 @@ const S = {
   me: null, tab: 'sell', cart: [], customers: [], medicines: [], timer: null,
 };
 const money = (c) => (c / 100).toFixed(2);
+function downloadCsv(filename, headers, rows) {
+  const cell = (value) => '"' + String(value == null ? '' : value).replace(/"/g, '""') + '"';
+  const csv = [headers, ...rows].map((row) => row.map(cell).join(',')).join('\r\n');
+  const link = h('a', { href: 'data:text/csv;charset=utf-8,' + encodeURIComponent('\uFEFF' + csv), download: filename });
+  document.body.append(link);
+  link.click();
+  link.remove();
+}
 const ROLE = { assistant: 0, pharmacist: 1, admin: 2 };
 const atLeast = (r) => S.me && ROLE[S.me.role] >= ROLE[r];
 
@@ -237,10 +245,11 @@ async function viewCatalog(main) {
   const rx = h('input', { type: 'checkbox' });
   const controlled = h('input', { type: 'checkbox' });
   const list = h('div');
+  let medicinesData = [];
   async function refresh() {
-    const medicines = await api('GET', 'medicines');
+    medicinesData = await api('GET', 'medicines');
     list.replaceChildren(table(['Medicine', 'Generic', 'Category', 'Barcode', 'Price', 'Stock', 'Type'],
-      medicines.map((m) => tr([m.name, m.generic || '—', m.category || '—', m.barcode || '—', money(m.price_cents), m.stock, m.type]))));
+      medicinesData.map((m) => tr([m.name, m.generic || '—', m.category || '—', m.barcode || '—', money(m.price_cents), m.stock, m.type]))));
   }
   const save = async () => {
     out.replaceChildren();
@@ -260,7 +269,10 @@ async function viewCatalog(main) {
         h('label', {}, controlled, ' Controlled medicine'),
         h('button', { class: 'primary', onclick: save }, 'Add medicine')),
       out),
-    h('div', { class: 'card' }, h('h2', {}, 'Medicine catalogue'), list));
+    h('div', { class: 'card' }, h('div', { class: 'row' }, h('h2', {}, 'Medicine catalogue'),
+      h('button', { class: 'secondary', onclick: () => downloadCsv('medicine-catalogue.csv',
+        ['Medicine', 'Generic name', 'Category', 'Barcode', 'Selling price', 'Stock', 'Type'],
+        medicinesData.map((m) => [m.name, m.generic, m.category, m.barcode, money(m.price_cents), m.stock, m.type])) }, 'Export CSV')), list));
   await refresh();
 }
 
@@ -300,7 +312,11 @@ async function viewStock(main) {
       showApp();
     } catch (e) { adjustmentMsg.replaceChildren(note('bad', e.message)); }
   };
-  const panels = [h('div', { class: 'card' }, h('h2', {}, 'Stock by batch'),
+  const panels = [h('div', { class: 'card' },
+    h('div', { class: 'row' }, h('h2', {}, 'Stock by batch'),
+      h('button', { class: 'secondary', onclick: () => downloadCsv('stock-by-batch.csv',
+        ['Medicine', 'Batch', 'Expiry', 'Quantity', 'Expired'],
+        rows.map((b) => [b.medicine, b.batch, b.expiry, b.quantity, b.expired ? 'yes' : 'no'])) }, 'Export CSV')),
     table(['Medicine', 'Batch', 'Expiry', 'Qty'], rows.map((b) => tr([b.medicine, b.batch, b.expiry + (b.expired ? '  EXPIRED' : ''), b.quantity], null, [3])), { num: [3] }))];
   if (atLeast('pharmacist')) {
     panels.push(
@@ -629,16 +645,30 @@ async function viewPurchasing(main) {
 async function viewReport(main) {
   const date = h('input', { type: 'date', value: S.me.today, onchange: () => load() });
   const out = h('div');
+  let reportData = null;
   const kpi = (label, v) => h('div', { class: 'kpi' }, h('span', { class: 'muted' }, label), h('b', {}, v));
   async function load() {
     const r = await api('GET', 'report/daily?date=' + encodeURIComponent(date.value));
+    reportData = r;
     out.replaceChildren(h('div', { class: 'kpis' },
       kpi('Sales', r.sales_count), kpi('Revenue', money(r.revenue_cents)), kpi('Refunds', money(r.refunds_cents)),
       kpi('Net revenue', money(r.net_revenue_cents)), kpi('Cost of goods', money(r.cogs_cents)), kpi('Gross profit', money(r.gross_profit_cents)),
       kpi('Write-offs', money(r.writeoff_cents)), kpi('Inventory value', money(r.inventory_value_cents))),
       h('h2', {}, 'Top sellers'), table(['Medicine', 'Qty'], r.top_items.map((t) => tr([t.medicine, t.quantity], null, [1])), { num: [1] }));
   }
-  main.append(h('div', { class: 'card' }, h('h2', {}, 'Daily report'), date, out));
+  main.append(h('div', { class: 'card' },
+    h('div', { class: 'row' }, h('h2', {}, 'Daily report'), date,
+      h('button', { class: 'secondary', onclick: () => {
+        if (!reportData) return;
+        const summary = [
+          ['Date', date.value], ['Sales', reportData.sales_count],
+          ['Revenue', money(reportData.revenue_cents)], ['Refunds', money(reportData.refunds_cents)],
+          ['Net revenue', money(reportData.net_revenue_cents)], ['Cost of goods', money(reportData.cogs_cents)],
+          ['Gross profit', money(reportData.gross_profit_cents)], ['Write-offs', money(reportData.writeoff_cents)],
+          ['Inventory value', money(reportData.inventory_value_cents)]
+        ];
+        downloadCsv('daily-report-' + date.value + '.csv', ['Metric', 'Value'], summary);
+      } }, 'Export CSV')), out));
   await load();
 }
 
