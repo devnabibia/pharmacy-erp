@@ -1,7 +1,9 @@
 # Pharmacy Management System (Rust)
 
 A single-binary, SQLite-backed system for running one or several pharmacies, from a command line
-**and** from a browser at the counter. No server software, no cloud: one executable and one database file.
+**and** from a browser at the counter. It can run locally or be hosted; no external database is required.
+
+See the [production readiness checklist](docs/PRODUCTION_READINESS.md) before using real pharmacy or patient records. The free Render demo is for demonstration only because its filesystem is temporary.
 
 ## What it does
 - **Stock** by batch with expiry dates; sales draw the earliest-expiring stock first and never sell expired stock
