@@ -401,8 +401,10 @@ async function viewSales(main) {
 
 // ---------- staff administration ----------
 async function viewStaff(main) {
-  const msg = h('div');
-  const list = h('div');
+  const msg = h('div'), list = h('div');
+  const branchMsg = h('div'), branchList = h('div');
+  const branchCode = h('input', { placeholder: 'Branch code (e.g. NAI)' });
+  const branchName = h('input', { placeholder: 'Branch name' });
   async function load() {
     const people = await api('GET', 'staff');
     list.replaceChildren(table(['Username', 'Name', 'Role', 'Branch', 'Status', 'PIN recovery'], people.map((person) => {
@@ -415,17 +417,43 @@ async function viewStaff(main) {
           await api('POST', 'staff/' + encodeURIComponent(person.username) + '/pin', { new_pin: pin.value });
           pin.value = '';
           msg.replaceChildren(note('good', 'PIN reset for ' + person.username + '. Deliver the new PIN securely.'));
-          if (person.username.toLowerCase() === S.me.username.toLowerCase()) {
-            setTimeout(() => endLocal(), 0);
-          }
+          if (person.username.toLowerCase() === S.me.username.toLowerCase()) setTimeout(() => endLocal(), 0);
         } catch (error) { msg.replaceChildren(note('bad', error.message)); }
         finally { button.disabled = false; }
       } }, 'Reset PIN');
       return tr([person.username, person.full_name, person.role, person.branch || 'Any', person.active ? (person.locked_until > Math.floor(Date.now() / 1000) ? 'Locked' : 'Active') : 'Disabled', h('div', { class: 'row' }, pin, button)]);
     })));
   }
-  main.append(h('div', { class: 'card' }, h('h2', {}, 'Staff accounts'), h('p', { class: 'muted' }, 'Only pharmacy admins can reset staff PINs. Verify the staff member’s identity before issuing a new temporary PIN. Resetting a PIN ends all their active sessions.'), list, msg));
-  await load();
+  async function loadBranches() {
+    const rows = await api('GET', 'branches');
+    branchList.replaceChildren(table(['Code', 'Branch', 'Status', 'Action'], rows.map((b) => {
+      const action = h('button', { class: 'secondary', onclick: async () => {
+        if (b.active && !window.confirm('Close ' + b.code + ' (' + b.name + ')? It must have no stock and no active staff assigned.')) return;
+        try {
+          await api('POST', 'branches/' + encodeURIComponent(b.code) + '/' + (b.active ? 'close' : 'open'), {});
+          branchMsg.replaceChildren(note('good', b.code + (b.active ? ' closed.' : ' reopened.')));
+          await loadBranches();
+        } catch (e) { branchMsg.replaceChildren(note('bad', e.message)); }
+      } }, b.active ? 'Close' : 'Reopen');
+      return tr([b.code, b.name, b.active ? 'Open' : 'Closed', action]);
+    })));
+  }
+  async function addBranch() {
+    branchMsg.replaceChildren();
+    try {
+      await api('POST', 'branches', { code: branchCode.value.trim(), name: branchName.value.trim() });
+      branchCode.value = ''; branchName.value = '';
+      branchMsg.replaceChildren(note('good', 'Branch created.'));
+      await loadBranches();
+    } catch (e) { branchMsg.replaceChildren(note('bad', e.message)); }
+  }
+  main.append(
+    h('div', { class: 'card' }, h('h2', {}, 'Staff accounts'), h('p', { class: 'muted' }, 'Only pharmacy admins can reset staff PINs. Verify the staff member’s identity before issuing a new temporary PIN. Resetting a PIN ends all their active sessions.'), list, msg),
+    h('div', { class: 'card' }, h('h2', {}, 'Branch management'),
+      h('p', { class: 'muted' }, 'Create branches and manage their availability. A branch can only be closed after its stock is cleared and active staff are reassigned.'),
+      h('div', { class: 'row' }, branchCode, branchName, h('button', { class: 'primary', onclick: addBranch }, 'Add branch')),
+      branchList, branchMsg));
+  await Promise.all([load(), loadBranches()]);
 }
 
 
