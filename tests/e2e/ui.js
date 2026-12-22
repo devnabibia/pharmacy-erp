@@ -103,7 +103,7 @@ async function login(w, user, pin) {
 
   click(withText(w, 'nav button', 'Stock'));
   await waitFor(() => withText(w, 'h2', 'Physical stock count'), 'physical stock count form');
-  const batchSelect = $(w, 'select').find((el) => el.textContent.includes('Paracetamol 500mg') && el.textContent.includes('P-1'));
+  const batchSelect = $$(w, 'select').find((el) => el.textContent.includes('Paracetamol 500mg') && el.textContent.includes('P-1'));
   type(w, batchSelect, 'Paracetamol 500mg::P-1');
   type(w, $(w, 'input[placeholder="Counted quantity"]'), '99');
   type(w, $(w, 'input[placeholder^="Stock count note"]'), 'Browser count test');
