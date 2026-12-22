@@ -196,6 +196,12 @@ pub fn backup_all(registry: &Connection, registry_path: &Path, root: &Path, dest
     let root = root.canonicalize().context("tenant directory does not exist")?;
     let registry_path = registry_path.canonicalize().context("cannot resolve registry database")?;
     fs::create_dir(destination).with_context(|| format!("backup directory {} must not already exist", destination.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(destination, fs::Permissions::from_mode(0o700))
+            .context("cannot restrict backup directory permissions")?;
+    }
     let dest = destination.canonicalize().context("cannot resolve backup directory")?;
     if dest.starts_with(&root) || root.starts_with(&dest) || dest == registry_path.parent().unwrap_or(Path::new("/")) {
         let _ = fs::remove_dir(&dest);
@@ -291,6 +297,12 @@ pub fn restore_all(backup_dir: &Path, registry_destination: &Path, tenant_root_d
 
     let result = (|| -> Result<usize> {
         fs::create_dir(&tenant_dest).context("cannot create restore tenant directory")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&tenant_dest, fs::Permissions::from_mode(0o700))
+                .context("cannot restrict restored tenant directory permissions")?;
+        }
         let mut opts = OpenOptions::new();
         opts.write(true).create_new(true);
         #[cfg(unix)]
@@ -389,11 +401,25 @@ mod tests {
         assert!(result[0].1.audit_intact);
         assert!(dest.join("registry.sqlite3").is_file());
         assert!(dest.join("green-pharmacy.sqlite3").is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&dest).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(fs::metadata(dest.join("registry.sqlite3")).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(fs::metadata(dest.join("green-pharmacy.sqlite3")).unwrap().permissions().mode() & 0o777, 0o600);
+        }
         assert!(backup_all(&registry, &registry_path, &root, &dest).is_err(), "must not overwrite existing backups");
         drop(registry);
         let restored_registry_path = base.join("restored-registry.sqlite3");
         let restored_root = base.join("restored-tenants");
         assert_eq!(restore_all(&dest, &restored_registry_path, &restored_root).unwrap(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&restored_root).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(fs::metadata(&restored_registry_path).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(fs::metadata(restored_root.join("green-pharmacy.sqlite3")).unwrap().permissions().mode() & 0o777, 0o600);
+        }
         let restored_registry = Connection::open(&restored_registry_path).unwrap();
         let restored_path = active_database_path(&restored_registry, &restored_root, "green-pharmacy").unwrap();
         let restored_db = Connection::open(restored_path).unwrap();
