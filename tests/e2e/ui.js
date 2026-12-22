@@ -90,6 +90,26 @@ async function login(w, user, pin) {
   await waitFor(() => withText(w, 'td', 'Kisumu Wholesale'), 'supplier list');
   ok(true, 'purchasing tab loads supplier and purchase order workflows');
 
+  click(withText(w, 'nav button', 'Medicines'));
+  await waitFor(() => withText(w, 'h2', 'Register medicine'), 'medicine registration form');
+  type(w, $('input[placeholder^="Medicine name"]'), 'Cetirizine UI 10mg');
+  type(w, $('input[placeholder^="Generic name"]'), 'Cetirizine');
+  type(w, $('input[placeholder^="Category"]'), 'Antihistamine');
+  type(w, $('input[placeholder^="Selling price"]'), '12.50');
+  click(withText(w, 'button', 'Add medicine'));
+  await waitFor(() => withText(w, 'td', 'Cetirizine UI 10mg'), 'new medicine in catalogue');
+  ok(true, 'pharmacist registers a medicine from the browser');
+
+  click(withText(w, 'nav button', 'Stock'));
+  await waitFor(() => withText(w, 'h2', 'Physical stock count'), 'physical stock count form');
+  const batchSelect = $(w, 'select').find((el) => el.textContent.includes('Paracetamol 500mg') && el.textContent.includes('P-1'));
+  type(w, batchSelect, 'Paracetamol 500mg::P-1');
+  type(w, $('input[placeholder="Counted quantity"]'), '99');
+  type(w, $('input[placeholder^="Stock count note"]'), 'Browser count test');
+  click(withText(w, 'button', 'Save stock count'));
+  await waitFor(() => withText(w, '.note.good', 'Stock count saved'), 'stock count saved');
+  ok(true, 'physical stock count records the batch correction in the browser');
+
   // XSS: hostile customer data must be shown as text, never executed or parsed as HTML
   const tok = w.sessionStorage.getItem('pharmacy-token:legacy');
   const evil = '<img src=x onerror="window.__xss=1"><script>window.__xss=2</script>';
