@@ -80,7 +80,8 @@ check "admin closes an empty branch" "200" "$(code -X POST -H "$(A $GRACE)" $U/a
 check "admin reopens a branch" "200" "$(code -X POST -H "$(A $GRACE)" $U/api/branches/NEW/open -d '{}')"
 check "pharmacist cannot create staff" "403" "$(code -X POST -H "$(A $PHIL)" $U/api/staff -d '{"username":"blocked","full_name":"Blocked User","role":"assistant","pin":"blocked-pin"}')"
 check "admin creates a staff account" "201" "$(code -X POST -H "$(A $GRACE)" $U/api/staff -d '{"username":"webuser","full_name":"Web User","role":"assistant","pin":"web-pin-1","branch":"MAIN"}')"
-check "new staff account can sign in" "64" "${#$(login webuser web-pin-1)}"
+WEB_TOKEN=$(login webuser web-pin-1)
+check "new staff account can sign in" "64" "${#WEB_TOKEN}"
 
 # --- per-branch reorder levels reach the API
 "$BIN" --db "$DB" --user grace --pin admin-pin-1 --branch ELD medicine reorder "Paracetamol 500mg" --level 77 >/dev/null 2>&1
