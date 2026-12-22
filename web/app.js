@@ -288,10 +288,23 @@ async function viewStock(main) {
 async function viewAlerts(main) {
   const a = await api('GET', 'alerts');
   const ex = (v) => table(['Medicine', 'Batch', 'Expiry', 'Qty'], v.map((e) => tr([e.medicine, e.batch, e.expiry, e.quantity], null, [3])), { num: [3] });
+  const msg = h('div');
+  const writeOff = async () => {
+    if (!a.expired.length) return;
+    if (!window.confirm('Write off all expired stock in this branch? This permanently reduces on-hand quantities and records the action in the stock ledger.')) return;
+    try {
+      const result = await api('POST', 'stock/write-off-expired', {});
+      msg.replaceChildren(note('good', 'Written off ' + result.total_units + ' units across ' + result.batches + ' expired batches.'));
+      main.replaceChildren();
+      await viewAlerts(main);
+    } catch (e) { msg.replaceChildren(note('bad', e.message)); }
+  };
   main.append(
     h('div', { class: 'card' }, h('h2', {}, 'Low stock'), table(['Medicine', 'In stock', 'Reorder at'], a.low_stock.map((l) => tr([l.medicine, l.in_stock, l.reorder_level], null, [1, 2])), { num: [1, 2] })),
     h('div', { class: 'card' }, h('h2', {}, 'Expiring within ' + a.days + ' days'), ex(a.expiring)),
-    h('div', { class: 'card' }, h('h2', {}, 'Already expired: remove from shelves'), ex(a.expired)));
+    h('div', { class: 'card' }, h('h2', {}, 'Already expired: remove from shelves'), ex(a.expired),
+      atLeast('pharmacist') ? h('div', { class: 'row' },
+        h('button', { class: 'danger', disabled: a.expired.length === 0, onclick: writeOff }, 'Write off expired stock')) : null, msg));
 }
 
 // ---------- customers ----------
