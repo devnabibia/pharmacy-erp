@@ -187,9 +187,9 @@ async function login(w, user, pin) {
   type(w, branchPicker, 'MAIN');
   click(await waitFor(() => withText(w, 'nav button', 'Pharmacy profile'), 'admin pharmacy profile tab'));
   await waitFor(() => withText(w, 'h2', 'Pharmacy profile'), 'pharmacy profile form');
-  type(w, $('input[aria-label="Pharmacy / business name"]'), 'Nabibia Community Pharmacy');
-  type(w, $('input[aria-label="Physical address"]'), 'Kisumu');
-  type(w, $('input[aria-label="Receipt footer message"]'), 'Thank you for choosing us');
+  type(w, $(w, 'input[aria-label="Pharmacy / business name"]'), 'Nabibia Community Pharmacy');
+  type(w, $(w, 'input[aria-label="Physical address"]'), 'Kisumu');
+  type(w, $(w, 'input[aria-label="Receipt footer message"]'), 'Thank you for choosing us');
   click(withText(w, 'button', 'Save pharmacy profile'));
   await waitFor(() => withText(w, '.note.good', 'Pharmacy profile saved'), 'profile saved');
   const profileToken = w.sessionStorage.getItem('pharmacy-token:legacy');
@@ -198,7 +198,7 @@ async function login(w, user, pin) {
   ok(savedProfile.pharmacy_name === 'Nabibia Community Pharmacy' && savedProfile.address === 'Kisumu',
     'admin pharmacy profile is saved for receipt branding');
   click(withText(w, 'nav button', 'Sell'));
-  const adminSearch = await waitFor(() => $('input[placeholder^="Search medicines"]'), 'admin POS');
+  const adminSearch = await waitFor(() => $(w, 'input[placeholder^="Search medicines"]'), 'admin POS');
   type(w, adminSearch, 'Paracetamol');
   click(await waitFor(() => withText(w, 'tbody tr.click', 'Paracetamol 500mg'), 'admin medicine row'));
   click(withText(w, 'button', 'Complete sale'));
