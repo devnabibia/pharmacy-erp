@@ -223,13 +223,22 @@ async function viewSell(main) {
 }
 
 function receiptView(r) {
+  const p = S.profile || {};
   return h('div', { class: 'card receipt-print' },
-    h('h2', {}, 'Receipt #' + r.sale_id), h('div', { class: 'muted' }, r.date + ' - ' + r.branch + (r.served_by ? ' - served by ' + r.served_by : '')),
+    p.pharmacy_name ? h('h2', {}, p.pharmacy_name) : h('h2', {}, 'Receipt #' + r.sale_id),
+    p.pharmacy_name ? h('div', { class: 'muted' }, 'Receipt #' + r.sale_id) : null,
+    p.address ? h('div', {}, p.address) : null,
+    p.phone ? h('div', {}, 'Tel: ' + p.phone) : null,
+    p.email ? h('div', {}, p.email) : null,
+    p.kra_pin ? h('div', {}, 'KRA PIN: ' + p.kra_pin) : null,
+    p.license_no ? h('div', {}, 'Pharmacy licence: ' + p.license_no) : null,
+    h('div', { class: 'muted' }, r.date + ' - ' + r.branch + (r.served_by ? ' - served by ' + r.served_by : '')),
     r.customer ? h('div', {}, 'Customer: ' + r.customer) : null,
     r.prescription_ref ? h('div', {}, 'Prescription: ' + r.prescription_ref) : null,
     r.safety_override ? note('warn', 'Safety override: ' + r.safety_override) : null,
     table(['Item', 'Qty', 'Price', 'Total'], r.lines.map((l) => tr([l.medicine, l.quantity, money(l.unit_price_cents), money(l.quantity * l.unit_price_cents)], null, [1, 2, 3])), { num: [1, 2, 3] }),
     h('p', {}, h('strong', {}, 'TOTAL ' + money(r.total_cents))),
+    p.receipt_footer ? h('p', {}, p.receipt_footer) : null,
     h('button', { class: 'secondary print-receipt', onclick: () => window.print() }, 'Print receipt'));
 }
 
@@ -644,6 +653,7 @@ async function viewPurchasing(main) {
 // ---------- pharmacy profile ----------
 async function viewPharmacyProfile(main) {
   const profile = await api('GET', 'pharmacy/profile');
+  S.profile = profile;
   const fields = [
     ['pharmacy_name', 'Pharmacy / business name', 120],
     ['address', 'Physical address', 240],
@@ -708,5 +718,9 @@ async function viewReport(main) {
 // ---------- start ----------
 (async () => {
   if (!S.token) return showLogin();
-  try { S.me = await api('GET', 'me'); showApp(); } catch (_) { showLogin(); }
+  try {
+    S.me = await api('GET', 'me');
+    S.profile = await api('GET', 'pharmacy/profile');
+    showApp();
+  } catch (_) { showLogin(); }
 })();
