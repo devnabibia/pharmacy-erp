@@ -215,13 +215,14 @@ async function viewSell(main) {
 }
 
 function receiptView(r) {
-  return h('div', { class: 'card' },
+  return h('div', { class: 'card receipt-print' },
     h('h2', {}, 'Receipt #' + r.sale_id), h('div', { class: 'muted' }, r.date + ' - ' + r.branch + (r.served_by ? ' - served by ' + r.served_by : '')),
     r.customer ? h('div', {}, 'Customer: ' + r.customer) : null,
     r.prescription_ref ? h('div', {}, 'Prescription: ' + r.prescription_ref) : null,
     r.safety_override ? note('warn', 'Safety override: ' + r.safety_override) : null,
     table(['Item', 'Qty', 'Price', 'Total'], r.lines.map((l) => tr([l.medicine, l.quantity, money(l.unit_price_cents), money(l.quantity * l.unit_price_cents)], null, [1, 2, 3])), { num: [1, 2, 3] }),
-    h('p', {}, h('strong', {}, 'TOTAL ' + money(r.total_cents))));
+    h('p', {}, h('strong', {}, 'TOTAL ' + money(r.total_cents))),
+    h('button', { class: 'secondary print-receipt', onclick: () => window.print() }, 'Print receipt'));
 }
 
 // ---------- medicine catalogue ----------
