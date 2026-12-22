@@ -89,9 +89,10 @@ check "receive goods into batch"          "200" "$(code -X POST -H "$(A $PHIL)" 
 check "purchase order fully received"     "received" "$(curl -s -H "$(A $PHIL)" $U/api/purchase-orders/$PO | j 'd["status"]')"
 INV=$(curl -s -X POST -H "$(A $PHIL)" $U/api/supplier-invoices -d "{\"supplier\":\"Kisumu Wholesale\",\"invoice_no\":\"E2E-INV-1\",\"amount\":\"5.20\",\"issued_on\":\"2026-12-19\",\"due_on\":\"2027-01-18\",\"po_id\":$PO}" | j 'd["id"]')
 check "supplier invoice recorded"         "true" "$([ -n "$INV" ] && echo true || echo false)"
-check "record partial supplier payment"   "200" "$(code -X POST -H "$(A $PHIL)" $U/api/supplier-invoices/$INV/payments -d '{"amount":"2.00","method":"mobile","reference":"E2E-MPESA"}')"
+check "pharmacist cannot pay supplier invoice" "403" "$(code -X POST -H "$(A $PHIL)" $U/api/supplier-invoices/$INV/payments -d '{"amount":"2.00","method":"mobile"}')"
+check "admin records partial supplier payment" "200" "$(code -X POST -H "$(A $GRACE)" $U/api/supplier-invoices/$INV/payments -d '{"amount":"2.00","method":"mobile","reference":"E2E-MPESA"}')"
 check "invoice balance updated"           "320" "$(curl -s -H "$(A $PHIL)" $U/api/supplier-invoices/$INV | j 'd["balance_cents"]')"
-check "overpayment rejected"              "400" "$(code -X POST -H "$(A $PHIL)" $U/api/supplier-invoices/$INV/payments -d '{"amount":"4.00","method":"cash"}')"
+check "overpayment rejected"              "400" "$(code -X POST -H "$(A $GRACE)" $U/api/supplier-invoices/$INV/payments -d '{"amount":"4.00","method":"cash"}')"
 
 # --- returns
 check "pharmacist return"                "201" "$(code -X POST -H "$(A $PHIL)" $U/api/sales/$SID/returns -d '{"items":[{"medicine":"Amoxicillin 500mg","qty":1}],"reason":"test"}')"
