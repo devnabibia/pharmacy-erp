@@ -198,6 +198,32 @@ pharmacy --db /var/lib/pharmacy/registry.sqlite3 tenant restore \
 The restore refuses to overwrite existing destinations and verifies the restored databases and audit chains.
 Test the restored system separately before directing live traffic to it.
 
+## Render deployment (disk-backed)
+
+The repository includes a Render Blueprint (`render.yaml`) and startup script (`scripts/render-start.sh`).
+They configure a Rust web service in Singapore with a persistent `/var/data` disk for the control database,
+tenant registry and tenant databases. The service health check is `/api/health`, and deploys wait for GitHub
+checks to pass.
+
+**This is not a free Render deployment.** Render only supports persistent disks on paid web services. The
+Blueprint uses the smallest paid web compute plan and a 10 GB persistent disk. A disk-backed service is
+single-instance and redeploys briefly interrupt traffic; it cannot autoscale or use zero-downtime deploys.
+Do not remove the disk or move any of the database paths outside `/var/data`.
+
+When creating the Blueprint, supply these manual environment values in Render:
+- `PHARMACY_USER`: the platform administrator username.
+- `PHARMACY_PIN`: the platform administrator PIN. Keep it secret.
+- `PHARMACY_ADMIN_NAME`: the administrator's display name (used only when the control database is first created).
+
+On first start, the script creates the initial platform administrator and tenant registry. On later starts it
+authenticates that administrator instead of resetting credentials. If you change this account's PIN in the
+application, update `PHARMACY_PIN` in Render before the next restart, or startup will stop safely rather than
+silently changing the PIN. The registry and tenant files are all stored under the persistent disk.
+
+The Blueprint is configuration only. It has not been connected to a Render workspace, synced, approved or deployed.
+Review the service and disk costs before approving a first sync. Keep verified backups encrypted and off-host;
+Render disk snapshots are not a substitute for application-consistent SQLite backup and restore.
+
 ## Web interface and REST API
     pharmacy serve                       # admin; http://127.0.0.1:8080/
     pharmacy serve --bind 127.0.0.1:9000 --workers 4
