@@ -85,7 +85,7 @@ function showLogin(message) {
 
 // ---------- shell ----------
 const TABS = [['sell', 'Sell', 'assistant'], ['catalog', 'Medicines', 'pharmacist'], ['stock', 'Stock', 'assistant'], ['alerts', 'Alerts', 'assistant'],
-  ['customers', 'Customers', 'assistant'], ['sales', 'Sales', 'assistant'], ['purchasing', 'Purchasing', 'pharmacist'], ['report', 'Report', 'pharmacist'], ['staff', 'Staff', 'admin'], ['profile', 'Pharmacy profile', 'admin']];
+  ['customers', 'Customers', 'assistant'], ['sales', 'Sales', 'assistant'], ['purchasing', 'Purchasing', 'pharmacist'], ['report', 'Report', 'pharmacist'], ['staff', 'Staff', 'admin'], ['profile', 'Pharmacy profile', 'admin'], ['audit', 'Audit log', 'admin']];
 
 function showApp() {
   const nav = h('nav', {}, TABS.filter((t) => atLeast(t[2])).map(([id, label]) =>
@@ -93,7 +93,7 @@ function showApp() {
   const header = h('header', {}, h('strong', {}, 'Pharmacy'), nav, whoBox());
   const main = h('main');
   root.replaceChildren(header, main);
-  const views = { sell: viewSell, catalog: viewCatalog, stock: viewStock, alerts: viewAlerts, customers: viewCustomers, sales: viewSales, purchasing: viewPurchasing, report: viewReport, staff: viewStaff, profile: viewPharmacyProfile };
+  const views = { sell: viewSell, catalog: viewCatalog, stock: viewStock, alerts: viewAlerts, customers: viewCustomers, sales: viewSales, purchasing: viewPurchasing, report: viewReport, staff: viewStaff, profile: viewPharmacyProfile, audit: viewAudit };
   if (S.me.role === 'admin' && !S.me.branch && S.me.branches.length > 1 && !S.branch) {
     main.append(note('warn', 'Choose a branch (top right) to continue.'));
     return;
@@ -648,6 +648,41 @@ async function viewPurchasing(main) {
         invoiceList)),
     poDetail, msg);
   await refresh();
+}
+
+// ---------- audit log ----------
+async function viewAudit(main) {
+  const user = h('input', { placeholder: 'Filter by username' });
+  const from = h('input', { type: 'date' });
+  const to = h('input', { type: 'date' });
+  const limit = h('select', {}, h('option', { value: '100' }, 'Latest 100'), h('option', { value: '250' }, 'Latest 250'), h('option', { value: '500' }, 'Latest 500'));
+  const status = h('div');
+  const rows = h('div');
+  async function load() {
+    status.replaceChildren(note('muted', 'Loading audit history…'));
+    const params = new URLSearchParams({ limit: limit.value });
+    if (user.value.trim()) params.set('user', user.value.trim());
+    if (from.value) params.set('from', from.value);
+    if (to.value) params.set('to', to.value);
+    try {
+      const result = await api('GET', 'audit?' + params.toString());
+      const integrity = result.integrity;
+      status.replaceChildren(integrity.verified
+        ? note('good', 'Audit chain verified: ' + integrity.checked + ' entries checked.')
+        : note('bad', 'Audit chain integrity failed at entry #' + integrity.broken_at + '. Stop and investigate before relying on this history.'));
+      rows.replaceChildren(table(['ID', 'Date / time', 'Staff', 'Action', 'Details'],
+        result.entries.map((entry) => tr([entry.id, entry.at, entry.username, entry.action, entry.detail]))));
+    } catch (e) {
+      status.replaceChildren(note('bad', e.message));
+      rows.replaceChildren();
+    }
+  }
+  main.append(
+    h('div', { class: 'card' }, h('h2', {}, 'Audit log'),
+      h('p', { class: 'muted' }, 'Review staff actions and check whether the recorded audit chain has been altered. This check cannot detect removal of the newest entries; keep independent backups.'),
+      h('div', { class: 'row' }, user, from, to, limit, h('button', { class: 'primary', onclick: load }, 'Apply filters')),
+      status, rows));
+  await load();
 }
 
 // ---------- pharmacy profile ----------
