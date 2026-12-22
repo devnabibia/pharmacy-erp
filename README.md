@@ -251,7 +251,8 @@ REST endpoints (JSON; send `Authorization: Bearer <token>`; admins without a bra
 |---|---|---|
 | `POST /api/login` `{username,pin}` | none | returns `{token, me}` |
 | `POST /api/logout`, `GET /api/me` | any | end session / who am I (includes today's date and open branches) |
-| `GET/POST /api/branches`, `POST /api/branches/:code/close`, `POST .../open` | admin | list, create, close and reopen branches; closing checks for remaining stock and active staff |\n| `GET /api/pharmacy/profile`, `PUT /api/pharmacy/profile` | any / admin | read receipt identity; admins update the pharmacy name, address, contacts, KRA PIN, licence and footer |
+| `GET/POST /api/branches`, `POST /api/branches/:code/close`, `POST .../open` | admin | list, create, close and reopen branches; closing checks for remaining stock and active staff |
+| `GET /api/pharmacy/profile`, `PUT /api/pharmacy/profile` | any / admin | read receipt identity; admins update the pharmacy name, address, contacts, KRA PIN, licence and footer |
 | `GET/POST /api/staff`, `POST /api/staff/:username/pin` | admin | list staff, create accounts with a temporary PIN, and reset PINs (revokes sessions) |
 | `GET /api/medicines?q=`, `GET /api/stock?q=`, `GET /api/alerts?days=` | assistant | catalogue and stock at your branch |
 | `POST /api/medicines` `{name,price,reorder_level,generic?,category?,barcode?,rx?,controlled?}` | pharmacist | register a medicine |
