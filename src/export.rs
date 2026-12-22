@@ -299,6 +299,18 @@ pub struct BackupInfo {
     pub audit_intact: bool,
 }
 
+/// Reject a database whose declared foreign-key relationships are already inconsistent.
+pub(crate) fn verify_foreign_keys(conn: &Connection, label: &str) -> Result<()> {
+    let mut statement = conn.prepare("PRAGMA foreign_key_check")?;
+    let mut rows = statement.query([])?;
+    if let Some(row) = rows.next()? {
+        let table: String = row.get(0)?;
+        let rowid: Option<i64> = row.get(1)?;
+        bail!("{label} failed foreign-key check: table {table}, row {rowid:?}");
+    }
+    Ok(())
+}
+
 /// Write a consistent, compacted copy of the database (safe even while in use), then check the
 /// copy: SQLite's own integrity check plus the audit-log chain. Never overwrites a file.
 /// The copy holds patient data and PIN hashes, so on Unix it is created private to the owner.
@@ -324,6 +336,7 @@ pub fn backup(conn: &Connection, dest: &Path) -> Result<BackupInfo> {
     if integrity != "ok" {
         bail!("backup written but failed SQLite's integrity check: {integrity}");
     }
+    verify_foreign_keys(&copy, "backup")?;
     let (n, bad) = staff::verify_audit(&copy)?;
     Ok(BackupInfo { audit_entries: n, audit_intact: bad.is_none() })
 }
