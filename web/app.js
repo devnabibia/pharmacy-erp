@@ -77,7 +77,7 @@ function showLogin(message) {
 
 // ---------- shell ----------
 const TABS = [['sell', 'Sell', 'assistant'], ['stock', 'Stock', 'assistant'], ['alerts', 'Alerts', 'assistant'],
-  ['customers', 'Customers', 'assistant'], ['sales', 'Sales', 'assistant'], ['report', 'Report', 'pharmacist'], ['staff', 'Staff', 'admin']];
+  ['customers', 'Customers', 'assistant'], ['sales', 'Sales', 'assistant'], ['purchasing', 'Purchasing', 'pharmacist'], ['report', 'Report', 'pharmacist'], ['staff', 'Staff', 'admin']];
 
 function showApp() {
   const nav = h('nav', {}, TABS.filter((t) => atLeast(t[2])).map(([id, label]) =>
@@ -85,7 +85,7 @@ function showApp() {
   const header = h('header', {}, h('strong', {}, 'Pharmacy'), nav, whoBox());
   const main = h('main');
   root.replaceChildren(header, main);
-  const views = { sell: viewSell, stock: viewStock, alerts: viewAlerts, customers: viewCustomers, sales: viewSales, report: viewReport, staff: viewStaff };
+  const views = { sell: viewSell, stock: viewStock, alerts: viewAlerts, customers: viewCustomers, sales: viewSales, purchasing: viewPurchasing, report: viewReport, staff: viewStaff };
   if (S.me.role === 'admin' && !S.me.branch && S.me.branches.length > 1 && !S.branch) {
     main.append(note('warn', 'Choose a branch (top right) to continue.'));
     return;
@@ -316,6 +316,150 @@ async function viewStaff(main) {
   }
   main.append(h('div', { class: 'card' }, h('h2', {}, 'Staff accounts'), h('p', { class: 'muted' }, 'Only pharmacy admins can reset staff PINs. Verify the staff member’s identity before issuing a new temporary PIN. Resetting a PIN ends all their active sessions.'), list, msg));
   await load();
+}
+
+
+// ---------- purchasing, receiving and supplier accounts ----------
+async function viewPurchasing(main) {
+  const [suppliers, medicines, pos, invoices] = await Promise.all([
+    api('GET', 'suppliers'), api('GET', 'medicines'), api('GET', 'purchase-orders'), api('GET', 'supplier-invoices')
+  ]);
+  const msg = h('div'), poList = h('div'), poDetail = h('div'), invoiceList = h('div');
+  const supplierName = h('input', { placeholder: 'Supplier name' });
+  const supplierPhone = h('input', { placeholder: 'Phone (optional)' });
+  const supplierSelect = h('select', {}, h('option', { value: '' }, 'Select supplier'),
+    suppliers.map((s) => h('option', { value: s.name }, s.name)));
+  const poNote = h('input', { placeholder: 'Order note (optional)' });
+  const medSelect = h('select', {}, medicines.map((m) => h('option', { value: m.name }, m.name)));
+  const lineQty = h('input', { type: 'number', min: '1', value: '1', placeholder: 'Quantity' });
+  const lineCost = h('input', { placeholder: 'Unit cost (e.g. 125.00)' });
+  const invoiceSupplier = h('select', {}, suppliers.map((s) => h('option', { value: s.name }, s.name)));
+  const invoiceNo = h('input', { placeholder: 'Supplier invoice number' });
+  const invoiceAmount = h('input', { placeholder: 'Invoice total (e.g. 12500.00)' });
+  const invoiceIssued = h('input', { type: 'date', value: S.me.today });
+  const invoiceDue = h('input', { type: 'date', value: S.me.today });
+  const invoicePo = h('input', { type: 'number', min: '1', placeholder: 'Linked PO ID (optional)' });
+
+  async function refresh() {
+    const [p, i] = await Promise.all([api('GET', 'purchase-orders'), api('GET', 'supplier-invoices')]);
+    pos.splice(0, pos.length, ...p); invoices.splice(0, invoices.length, ...i);
+    poList.replaceChildren(table(['PO', 'Supplier', 'Created', 'Lines', 'Total', 'Status'], pos.map((x) =>
+      tr([x.id, x.supplier, x.created_at, x.lines, money(x.total_cents), x.status], () => openPO(x.id), [0, 3, 4]))));
+    invoiceList.replaceChildren(table(['Invoice', 'Supplier', 'Due', 'Amount', 'Balance', 'Status'], invoices.map((x) =>
+      tr([x.invoice_no, x.supplier, x.due_on, money(x.amount_cents), money(x.balance_cents), x.status], () => openInvoice(x.id), [3, 4]))));
+  }
+  async function addSupplier() {
+    msg.replaceChildren();
+    try {
+      const s = await api('POST', 'suppliers', { name: supplierName.value, phone: supplierPhone.value || null });
+      suppliers.push(s);
+      supplierSelect.append(h('option', { value: s.name }, s.name));
+      invoiceSupplier.append(h('option', { value: s.name }, s.name));
+      supplierSelect.value = s.name; invoiceSupplier.value = s.name;
+      supplierName.value = ''; supplierPhone.value = '';
+      msg.replaceChildren(note('good', 'Supplier added.'));
+    } catch (e) { msg.replaceChildren(note('bad', e.message)); }
+  }
+  async function createPO() {
+    msg.replaceChildren();
+    try {
+      const p = await api('POST', 'purchase-orders', { supplier: supplierSelect.value, note: poNote.value || null });
+      poNote.value = ''; await refresh(); await openPO(p.id);
+      msg.replaceChildren(note('good', 'Draft purchase order #' + p.id + ' created.'));
+    } catch (e) { msg.replaceChildren(note('bad', e.message)); }
+  }
+  async function openPO(id) {
+    poDetail.replaceChildren();
+    try {
+      const p = await api('GET', 'purchase-orders/' + id);
+      const linesBox = h('div');
+      const title = h('h2', {}, 'Purchase order #' + p.id + ' · ' + p.supplier);
+      const status = h('p', { class: 'muted' }, p.status.toUpperCase() + ' · ' + p.branch + ' · ' + p.created_at);
+      const content = [title, status, table(['Medicine', 'Ordered', 'Received', 'Unit cost', 'Outstanding'], p.lines.map((l) =>
+        tr([l.medicine, l.qty_ordered, l.qty_received, money(l.unit_cost_cents), l.qty_ordered - l.qty_received], null, [1, 2, 3, 4])))];
+      if (p.status === 'draft') {
+        const addQty = h('input', { type: 'number', min: '1', value: '1' });
+        const addCost = h('input', { placeholder: 'Unit cost (e.g. 80.00)' });
+        content.push(h('div', { class: 'row' }, medSelect, addQty, addCost,
+          h('button', { class: 'secondary', onclick: async () => {
+            try { await api('POST', 'purchase-orders/' + id + '/lines', { medicine: medSelect.value, qty: Number(addQty.value), unit_cost: addCost.value || null }); await openPO(id); await refresh(); }
+            catch (e) { msg.replaceChildren(note('bad', e.message)); }
+          } }, 'Add / update line')));
+        content.push(h('button', { class: 'primary', onclick: async () => {
+          try { await api('POST', 'purchase-orders/' + id + '/send', {}); await openPO(id); await refresh(); }
+          catch (e) { msg.replaceChildren(note('bad', e.message)); }
+        } }, 'Send order to supplier'));
+      } else if (p.status === 'ordered') {
+        const receiveRows = p.lines.filter((l) => l.qty_ordered > l.qty_received).map((l) => {
+          const qty = h('input', { type: 'number', min: '0', max: String(l.qty_ordered - l.qty_received), value: String(l.qty_ordered - l.qty_received) });
+          const batch = h('input', { placeholder: 'Batch / lot number' });
+          const expiry = h('input', { type: 'date' });
+          return { medicine: l.medicine, qty, batch, expiry };
+        });
+        content.push(h('h3', {}, 'Receive delivery'), h('p', { class: 'muted' }, 'Enter the actual quantity delivered, the supplier batch number and the printed expiry date for every line. Stock is added only after you confirm receipt.'));
+        content.push(table(['Medicine', 'Qty received', 'Batch / lot', 'Expiry'], receiveRows.map((r) =>
+          h('tr', {}, h('td', {}, r.medicine), h('td', {}, r.qty), h('td', {}, r.batch), h('td', {}, r.expiry))));
+        content.push(h('button', { class: 'primary', onclick: async () => {
+          const lines = receiveRows.filter((r) => Number(r.qty.value) > 0).map((r) => ({
+            medicine: r.medicine, qty: Number(r.qty.value), batch: r.batch.value, expiry: r.expiry.value
+          }));
+          try { const result = await api('POST', 'purchase-orders/' + id + '/receive', { lines }); await openPO(id); await refresh(); msg.replaceChildren(note('good', 'Delivery recorded. Purchase order status: ' + result.status + '.')); }
+          catch (e) { msg.replaceChildren(note('bad', e.message)); }
+        } }, 'Confirm goods received'));
+      }
+      content.push(h('p', {}, h('strong', {}, 'Order total: ' + money(p.total_cents))));
+      poDetail.replaceChildren(h('div', { class: 'card' }, ...content));
+    } catch (e) { poDetail.replaceChildren(note('bad', e.message)); }
+  }
+  async function createInvoice() {
+    msg.replaceChildren();
+    try {
+      const result = await api('POST', 'supplier-invoices', {
+        supplier: invoiceSupplier.value, invoice_no: invoiceNo.value, amount: invoiceAmount.value,
+        issued_on: invoiceIssued.value, due_on: invoiceDue.value,
+        po_id: invoicePo.value ? Number(invoicePo.value) : null
+      });
+      invoiceNo.value = ''; invoiceAmount.value = ''; invoicePo.value = '';
+      await refresh(); msg.replaceChildren(note(result.warning ? 'warn' : 'good', result.warning || ('Invoice #' + result.id + ' recorded.')));
+    } catch (e) { msg.replaceChildren(note('bad', e.message)); }
+  }
+  async function openInvoice(id) {
+    try {
+      const inv = await api('GET', 'supplier-invoices/' + id);
+      const amount = h('input', { placeholder: 'Payment amount (e.g. 500.00)' });
+      const method = h('select', {}, ['cash', 'bank', 'mobile', 'cheque', 'other'].map((m) => h('option', { value: m }, m)));
+      const reference = h('input', { placeholder: 'Payment reference (optional)' });
+      const paymentMsg = h('div');
+      const rows = inv.payments.map((p) => tr([p.paid_on, money(p.amount_cents), p.method, p.reference || '', p.paid_by || '']));
+      const children = [h('h2', {}, 'Invoice ' + inv.invoice_no + ' · ' + inv.supplier),
+        h('p', { class: 'muted' }, 'Status: ' + inv.status + ' · Due: ' + inv.due_on),
+        h('div', { class: 'kpis' },
+          h('div', { class: 'kpi' }, h('span', { class: 'muted' }, 'Invoice total'), h('b', {}, money(inv.amount_cents))),
+          h('div', { class: 'kpi' }, h('span', { class: 'muted' }, 'Paid'), h('b', {}, money(inv.paid_cents))),
+          h('div', { class: 'kpi' }, h('span', { class: 'muted' }, 'Balance'), h('b', {}, money(inv.balance_cents)))),
+        h('h3', {}, 'Payment history'),
+        table(['Date', 'Amount', 'Method', 'Reference', 'Recorded by'], rows)];
+      if (inv.balance_cents > 0 && inv.status !== 'void') children.push(
+        h('h3', {}, 'Record payment'),
+        h('div', { class: 'row' }, amount, method, reference,
+          h('button', { class: 'primary', onclick: async () => {
+            try { await api('POST', 'supplier-invoices/' + id + '/payments', { amount: amount.value, method: method.value, reference: reference.value || null }); await openInvoice(id); await refresh(); }
+            catch (e) { paymentMsg.replaceChildren(note('bad', e.message)); }
+          } }, 'Record payment')), paymentMsg);
+      poDetail.replaceChildren(h('div', { class: 'card' }, ...children));
+    } catch (e) { poDetail.replaceChildren(note('bad', e.message)); }
+  }
+
+  main.append(
+    h('div', { class: 'grid' },
+      h('div', { class: 'card' }, h('h2', {}, 'Suppliers'), h('div', { class: 'row' }, supplierName, supplierPhone, h('button', { class: 'primary', onclick: addSupplier }, 'Add supplier')),
+        h('h3', {}, 'New purchase order'), h('div', { class: 'row' }, supplierSelect, poNote, h('button', { class: 'primary', onclick: createPO }, 'Create draft')),
+        h('h3', {}, 'Purchase orders'), poList),
+      h('div', { class: 'card' }, h('h2', {}, 'Supplier invoices'), h('div', { class: 'row' }, invoiceSupplier, invoiceNo, invoiceAmount),
+        h('div', { class: 'row' }, invoiceIssued, invoiceDue, invoicePo, h('button', { class: 'primary', onclick: createInvoice }, 'Record invoice')),
+        invoiceList)),
+    poDetail, msg);
+  await refresh();
 }
 
 // ---------- report ----------
