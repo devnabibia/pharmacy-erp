@@ -100,6 +100,8 @@ async function login(w, user, pin) {
   await waitFor(() => withText(w, 'td', 'Cetirizine UI 10mg'), 'new medicine in catalogue');
   ok(true, 'pharmacist registers a medicine from the browser');
 
+  type(w, $(w, 'input[placeholder="Barcode (optional)"]'), 'CET-UI-001');
+
   click(withText(w, 'nav button', 'Stock'));
   await waitFor(() => withText(w, 'h2', 'Physical stock count'), 'physical stock count form');
   const batchSelect = $(w, 'select').find((el) => el.textContent.includes('Paracetamol 500mg') && el.textContent.includes('P-1'));
@@ -109,6 +111,13 @@ async function login(w, user, pin) {
   click(withText(w, 'button', 'Save stock count'));
   await waitFor(() => withText(w, '.note.good', 'Stock count saved'), 'stock count saved');
   ok(true, 'physical stock count records the batch correction in the browser');
+
+  click(withText(w, 'nav button', 'Sell'));
+  await waitFor(() => $(w, 'input[placeholder="Scan barcode and press Enter"]'), 'POS barcode scanner input');
+  type(w, $(w, 'input[placeholder="Scan barcode and press Enter"]'), 'CET-UI-001');
+  $(w, 'input[placeholder="Scan barcode and press Enter"]').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await waitFor(() => withText(w, 'td', 'Cetirizine UI 10mg'), 'barcode item added to cart');
+  ok(true, 'POS scanner finds the medicine by barcode');
 
   // XSS: hostile customer data must be shown as text, never executed or parsed as HTML
   const tok = w.sessionStorage.getItem('pharmacy-token:legacy');
