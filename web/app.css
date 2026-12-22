@@ -122,6 +122,8 @@ tbody tr:last-child td { border-bottom: 0; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 tr.click { cursor: pointer; transition: background .15s ease; }
 tr.click:hover { background: #f1f8f7; }
+.field { display: grid; gap: 6px; margin: 12px 0; font-weight: 600; }
+.field input { width: 100%; font-weight: 400; }
 .row { display: flex; gap: 9px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
 .row > input:not([type=checkbox]), .row > select { flex: 1 1 150px; }
 .muted { color: var(--muted); }
@@ -190,4 +192,28 @@ tr.click:hover { background: #f1f8f7; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
+}
+
+@media print {
+  @page { size: 80mm auto; margin: 4mm; }
+  body * { visibility: hidden !important; }
+  .receipt-print, .receipt-print * { visibility: visible !important; }
+  .receipt-print {
+    position: absolute !important;
+    inset: 0 auto auto 0 !important;
+    width: 72mm !important;
+    max-width: 72mm !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: #fff !important;
+    color: #000 !important;
+    font-size: 10pt !important;
+  }
+  .receipt-print h2 { font-size: 14pt !important; margin: 0 0 5mm !important; }
+  .receipt-print table { width: 100% !important; min-width: 0 !important; font-size: 8pt !important; }
+  .receipt-print th, .receipt-print td { padding: 2mm 1mm !important; color: #000 !important; }
+  .receipt-print .print-receipt { display: none !important; }
 }

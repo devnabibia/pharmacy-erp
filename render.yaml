@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: pharmacy-erp
+    runtime: rust
+    region: singapore
+    plan: 0.5c-512mb
+    branch: master
+    buildCommand: cargo build --release
+    startCommand: bash scripts/render-start.sh
+    autoDeployTrigger: checksPass
+    healthCheckPath: /api/health
+    numInstances: 1
+    disk:
+      name: pharmacy-data
+      mountPath: /var/data
+      sizeGB: 10
+    envVars:
+      - key: PHARMACY_DB
+        value: /var/data/control.sqlite3
+      - key: PHARMACY_REGISTRY
+        value: /var/data/registry.sqlite3
+      - key: PHARMACY_TENANT_ROOT
+        value: /var/data/tenants
+      - key: PHARMACY_USER
+        sync: false
+      - key: PHARMACY_PIN
+        sync: false
+      - key: PHARMACY_ADMIN_NAME
+        sync: false

@@ -196,6 +196,14 @@ pub fn backup_all(registry: &Connection, registry_path: &Path, root: &Path, dest
     let root = root.canonicalize().context("tenant directory does not exist")?;
     let registry_path = registry_path.canonicalize().context("cannot resolve registry database")?;
     fs::create_dir(destination).with_context(|| format!("backup directory {} must not already exist", destination.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(error) = fs::set_permissions(destination, fs::Permissions::from_mode(0o700)) {
+            let _ = fs::remove_dir(destination);
+            return Err(error).context("cannot restrict backup directory permissions");
+        }
+    }
     let dest = destination.canonicalize().context("cannot resolve backup directory")?;
     if dest.starts_with(&root) || root.starts_with(&dest) || dest == registry_path.parent().unwrap_or(Path::new("/")) {
         let _ = fs::remove_dir(&dest);
@@ -217,6 +225,7 @@ pub fn backup_all(registry: &Connection, registry_path: &Path, root: &Path, dest
         let registry_check = Connection::open(&registry_copy)?;
         let registry_integrity: String = registry_check.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
         if registry_integrity != "ok" { bail!("registry backup failed integrity check: {registry_integrity}"); }
+        crate::export::verify_foreign_keys(&registry_check, "registry backup")?;
         drop(registry_check);
 
         let mut results = Vec::new();
@@ -256,6 +265,7 @@ pub fn restore_all(backup_dir: &Path, registry_destination: &Path, tenant_root_d
     let source_registry_conn = Connection::open(&source_registry)?;
     let integrity: String = source_registry_conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
     if integrity != "ok" { bail!("registry backup failed integrity check: {integrity}"); }
+    crate::export::verify_foreign_keys(&source_registry_conn, "source registry backup")?;
     let pharmacies = list(&source_registry_conn)?;
 
     let registry_parent = registry_destination.parent().unwrap_or(Path::new("."));
@@ -291,6 +301,12 @@ pub fn restore_all(backup_dir: &Path, registry_destination: &Path, tenant_root_d
 
     let result = (|| -> Result<usize> {
         fs::create_dir(&tenant_dest).context("cannot create restore tenant directory")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&tenant_dest, fs::Permissions::from_mode(0o700))
+                .context("cannot restrict restored tenant directory permissions")?;
+        }
         let mut opts = OpenOptions::new();
         opts.write(true).create_new(true);
         #[cfg(unix)]
@@ -317,11 +333,13 @@ pub fn restore_all(backup_dir: &Path, registry_destination: &Path, tenant_root_d
         let restored_registry = Connection::open(&registry_dest)?;
         let restored_integrity: String = restored_registry.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
         if restored_integrity != "ok" { bail!("restored registry failed integrity check: {restored_integrity}"); }
+        crate::export::verify_foreign_keys(&restored_registry, "restored registry")?;
         for pharmacy in list(&restored_registry)? {
             let path = tenant_dest.join(database_file(&pharmacy.slug)?);
             let conn = Connection::open(path)?;
             let check: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
             if check != "ok" { bail!("restored database for {} failed integrity check: {check}", pharmacy.slug); }
+            crate::export::verify_foreign_keys(&conn, &format!("restored database for {}", pharmacy.slug))?;
             let (_, broken) = staff::verify_audit(&conn)?;
             if broken.is_some() { bail!("restored database for {} has a broken audit chain", pharmacy.slug); }
         }
@@ -389,11 +407,25 @@ mod tests {
         assert!(result[0].1.audit_intact);
         assert!(dest.join("registry.sqlite3").is_file());
         assert!(dest.join("green-pharmacy.sqlite3").is_file());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&dest).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(fs::metadata(dest.join("registry.sqlite3")).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(fs::metadata(dest.join("green-pharmacy.sqlite3")).unwrap().permissions().mode() & 0o777, 0o600);
+        }
         assert!(backup_all(&registry, &registry_path, &root, &dest).is_err(), "must not overwrite existing backups");
         drop(registry);
         let restored_registry_path = base.join("restored-registry.sqlite3");
         let restored_root = base.join("restored-tenants");
         assert_eq!(restore_all(&dest, &restored_registry_path, &restored_root).unwrap(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&restored_root).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(fs::metadata(&restored_registry_path).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(fs::metadata(restored_root.join("green-pharmacy.sqlite3")).unwrap().permissions().mode() & 0o777, 0o600);
+        }
         let restored_registry = Connection::open(&restored_registry_path).unwrap();
         let restored_path = active_database_path(&restored_registry, &restored_root, "green-pharmacy").unwrap();
         let restored_db = Connection::open(restored_path).unwrap();

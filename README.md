@@ -1,18 +1,20 @@
 # Pharmacy Management System (Rust)
 
 A single-binary, SQLite-backed system for running one or several pharmacies, from a command line
-**and** from a browser at the counter. No server software, no cloud: one executable and one database file.
+**and** from a browser at the counter. It can run locally or be hosted; no external database is required.
+
+See the [production readiness checklist](docs/PRODUCTION_READINESS.md) before using real pharmacy or patient records. The free Render demo is for demonstration only because its filesystem is temporary.
 
 ## What it does
 - **Stock** by batch with expiry dates; sales draw the earliest-expiring stock first and never sell expired stock
 - **Stock ledger**: an append-only record of every unit that comes in or goes out, with running balances, stock-takes, and a check that it explains what is on the shelf
-- **Sales** that are all-or-nothing, with receipts; prescription-only and **controlled substances** (pharmacist-only, registered customer, and a register with running balances)
+- **Sales** that are all-or-nothing, with printable 80 mm thermal receipts; prescription-only and **controlled substances** (pharmacist-only, registered customer, and a register with running balances)
 - **Returns and refunds**, stock write-offs, expiry alerts, low-stock alerts
 - **Safety checks** at sale time: patient allergies and drug-interaction rules (you supply the rules, see below)
 - **Purchase orders**: reorder suggestions from sales speed, auto-drafted per supplier, partial deliveries
 - **Supplier invoices and payments**, with a check against what was actually received and a payables ageing report
 - **Multiple branches**: separate stock and sales per branch, stock transfers, per-branch or combined reports
-- **Staff accounts** (assistant / pharmacist / admin), lockout after failed logins, and a **tamper-evident audit log**
+- **Staff accounts** (assistant / pharmacist / admin), lockout after failed logins, and a **tamper-evident audit log**; PINs use salted PBKDF2-HMAC-SHA256 and legacy hashes upgrade on successful login
 - **CSV export**, per-customer purchase history, and verified **backups**
 - **Web interface and REST API** with the same accounts, roles and rules
 - Money is stored as whole cents; existing databases upgrade themselves when opened
@@ -69,7 +71,7 @@ Create an admin to switch access control on:
 | Role       | Can do |
 |------------|--------|
 | assistant  | Look things up, add customers, ring up ordinary sales, view alerts |
-| pharmacist | Everything above, plus controlled substances, receiving/adjusting stock, returns and refunds, reports, purchase orders, invoices (record), allergies, interaction rules, exports, customer history |
+| pharmacist | Everything above, plus medicine registration, controlled substances, receiving and physical stock counts, returns and refunds, reports, purchase orders, invoice entry, allergies, interaction rules, exports, customer history |
 | admin      | Everything, plus staff, branches, paying/voiding invoices, importing/removing interaction rules, audit log, backups, the web server |
 
 Credentials: `--user`/`--pin` or `PHARMACY_USER`/`PHARMACY_PIN`; if the PIN is omitted at a terminal you are
@@ -82,7 +84,7 @@ demoted or deactivated.
     pharmacy report by-staff                       # sales and refunds per person
 
 **What accounts do and do not protect.** They give *accountability* and stop casual misuse. PINs are stored
-salted and iterated-SHA-256 hashed, fine for a local gate with lockout. Anyone who can read or write the `.db`
+salted and hashed with PBKDF2-HMAC-SHA256 (600,000 iterations in production builds), with lockout. Legacy hashes are upgraded after a successful login. Anyone who can read or write the `.db`
 file directly bypasses the program: protect the file and the computer (disk encryption, OS permissions). The audit
 chain detects edits/deletions *within* the log but not removal of the very latest entries, so keep periodic
 off-machine backups.
@@ -173,16 +175,63 @@ them. Invoices linked to an order warn when the invoiced total exceeds the value
 CSV files are UTF-8 with a BOM (Excel-friendly), private to your user on Unix, never overwritten without `--force`,
 and text that starts with `=`, `+`, `-` or `@` is prefixed with `'` so a spreadsheet cannot run it as a formula. A
 backup is a consistent copy that is safe to take while the program is in use; **to restore, point `--db` at it or
-copy it over `pharmacy.db`**. It contains patient data and PIN hashes: keep it safe and off this machine.
+copy it over `pharmacy.db`**. It contains patient data and PIN hashes: keep it encrypted and off this machine.
+On Unix, backup files are owner-only (0600).
+
+For the multi-pharmacy registry deployment, back up the registry and every tenant together:
+```sh
+pharmacy --db /var/lib/pharmacy/registry.sqlite3 tenant backup \
+  --root /var/lib/pharmacy/tenants --out /mnt/secure-backups/pharmacy-2026-12-22
+```
+The destination directory must be new. On Unix it is restricted to the owner (0700), and its SQLite files
+are owner-only (0600). The command verifies SQLite integrity, foreign-key consistency and each tenant's audit
+chain. Copy the complete backup directory to encrypted off-host storage; the application does not encrypt or
+schedule off-host copies automatically.
+
+Restore only into new, empty paths (their parent directories must already exist):
+```sh
+pharmacy --db /var/lib/pharmacy/registry.sqlite3 tenant restore \
+  --from /mnt/secure-backups/pharmacy-2026-12-22 \
+  --registry-out /var/lib/pharmacy-restored/registry.sqlite3 \
+  --root-out /var/lib/pharmacy-restored/tenants
+```
+The restore refuses to overwrite existing destinations and verifies the restored databases and audit chains.
+Test the restored system separately before directing live traffic to it.
+
+## Render deployment (disk-backed)
+
+The repository includes a Render Blueprint (`render.yaml`) and startup script (`scripts/render-start.sh`).
+They configure a Rust web service in Singapore with a persistent `/var/data` disk for the control database,
+tenant registry and tenant databases. The service health check is `/api/health`, and deploys wait for GitHub
+checks to pass.
+
+**This is not a free Render deployment.** Render only supports persistent disks on paid web services. The
+Blueprint uses the smallest paid web compute plan and a 10 GB persistent disk. A disk-backed service is
+single-instance and redeploys briefly interrupt traffic; it cannot autoscale or use zero-downtime deploys.
+Do not remove the disk or move any of the database paths outside `/var/data`.
+
+When creating the Blueprint, supply these manual environment values in Render:
+- `PHARMACY_USER`: the platform administrator username.
+- `PHARMACY_PIN`: the platform administrator PIN. Keep it secret.
+- `PHARMACY_ADMIN_NAME`: the administrator's display name (used only when the control database is first created).
+
+On first start, the script creates the initial platform administrator and tenant registry. On later starts it
+authenticates that administrator instead of resetting credentials. If you change this account's PIN in the
+application, update `PHARMACY_PIN` in Render before the next restart, or startup will stop safely rather than
+silently changing the PIN. The registry and tenant files are all stored under the persistent disk.
+
+The Blueprint is configuration only. It has not been connected to a Render workspace, synced, approved or deployed.
+Review the service and disk costs before approving a first sync. Keep verified backups encrypted and off-host;
+Render disk snapshots are not a substitute for application-consistent SQLite backup and restore.
 
 ## Web interface and REST API
     pharmacy serve                       # admin; http://127.0.0.1:8080/
     pharmacy serve --bind 127.0.0.1:9000 --workers 4
 
-A counter screen for selling (with live allergy/interaction warnings and the pharmacist override), stock, alerts,
-customers and allergies, sales with returns, and the daily report. Purchasing, invoices, staff/branch administration,
-exports and backups stay on the command line. It uses the same accounts, roles, branch rules, lockout and audit log
-as the CLI, and enforces them **on the server**, not in the page.
+A counter screen for selling (with live allergy/interaction warnings, pharmacist override, keyboard-wedge barcode scanning and printable receipts), medicine catalogue,
+batch stock, physical stock counts, manual adjustments and alerts with pharmacist-only expired-stock write-offs, customers and allergies, sales with returns, purchasing, supplier invoices
+and payments, and the daily report. Staff creation, PIN recovery, branch lifecycle management, an admin-managed pharmacy receipt profile, and an admin audit-log viewer with hash-chain verification are available in the browser. CSV exports and backups remain command-line operations. It uses
+the same accounts, roles, branch rules, lockout and audit log as the CLI, and enforces them **on the server**, not in the page.
 
 **Security.** There is no TLS in the program.
 - It listens on **localhost only**; any other address is refused unless you pass `--allow-remote`. To reach it from
@@ -202,23 +251,33 @@ REST endpoints (JSON; send `Authorization: Bearer <token>`; admins without a bra
 |---|---|---|
 | `POST /api/login` `{username,pin}` | none | returns `{token, me}` |
 | `POST /api/logout`, `GET /api/me` | any | end session / who am I (includes today's date and open branches) |
-| `GET /api/medicines?q=`, `GET /api/stock?q=`, `GET /api/alerts?days=` | assistant | stock at your branch |
+| `GET/POST /api/branches`, `POST /api/branches/:code/close`, `POST .../open` | admin | list, create, close and reopen branches; closing checks for remaining stock and active staff |
+| `GET /api/pharmacy/profile`, `PUT /api/pharmacy/profile` | any / admin | read receipt identity; admins update the pharmacy name, address, contacts, KRA PIN, licence and footer |
+| `GET/POST /api/staff`, `POST /api/staff/:username/pin` | admin | list staff, create accounts with a temporary PIN, and reset PINs (revokes sessions) |
+| `GET /api/medicines?q=`, `GET /api/stock?q=`, `GET /api/alerts?days=` | assistant | catalogue and stock at your branch |
+| `POST /api/medicines` `{name,price,reorder_level,generic?,category?,barcode?,rx?,controlled?}` | pharmacist | register a medicine |
+| `POST /api/stock/count` `{medicine,batch,counted,note?}` | pharmacist | record a physical count and reconcile the ledger |
+| `POST /api/stock/adjust` `{medicine,batch,delta,reason}` | pharmacist | record a reasoned positive or negative batch adjustment |
+| `POST /api/stock/write-off-expired` `{}` | pharmacist | remove all expired batches at the selected branch; records every write-off in the stock ledger |
 | `GET/POST /api/customers` | assistant | list / add |
 | `GET/POST /api/customers/:id/allergies`, `DELETE .../allergies/:substance` | pharmacist | allergy records |
 | `POST /api/sales/check` `{customer_id?,items:[{medicine,qty}]}` | assistant | warnings without selling |
 | `POST /api/sales` `{customer_id?,rx?,items,override_reason?}` | assistant | sell; **409 with `warnings`** if stopped |
 | `GET /api/sales?date=`, `GET /api/sales/:id` | assistant | history and receipts |
 | `POST /api/sales/:id/returns` `{items,reason,restock?}` | pharmacist | refund |
+| `GET/POST /api/suppliers`, `GET/POST /api/purchase-orders` | pharmacist | supplier directory and purchase orders |
+| `POST /api/purchase-orders/:id/receive`, `GET/POST /api/supplier-invoices` | pharmacist | batch receipt and invoice entry |
+| `POST /api/supplier-invoices/:id/payments`, `POST .../void` | admin | supplier payment and invoice void |
 | `GET /api/report/daily?date=` | pharmacist | daily figures |
 
 ## Tests
-    cargo test                                      # 60 unit tests (in-memory SQLite)
-    cargo build --release && tests/e2e/run.sh       # 84 CLI checks + 53 API checks on a freshly seeded database
-    (cd tests/e2e && npm install) && tests/e2e/run.sh   # also runs 25 checks driving the real page in jsdom
+    cargo test                                      # unit and integration tests (in-memory SQLite)
+    cargo build --release && tests/e2e/run.sh       # CLI and API checks on a freshly seeded database
+    (cd tests/e2e && npm install) && tests/e2e/run.sh   # also drives the browser UI in jsdom
 
 The end-to-end suite builds its own fixture (two branches, four staff, stock, an allergic customer) and covers
 authentication, lockout, session expiry, role and branch enforcement, safety blocks and overrides, controlled
-substances and the stock ledger (including edits behind the program's back), returns, purchasing and invoices,
+substances and the stock ledger (including edits behind the program's back), returns, medicine registration, physical stock counts, purchasing and invoices,
 exports and backups, audit-log tamper detection, hostile input
 (SQL-looking text, script injection, oversized and malformed bodies, a forged `Host`), and that the page shows
 hostile data as inert text. Each check that found a real bug during development is kept as a regression test.

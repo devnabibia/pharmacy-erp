@@ -79,7 +79,8 @@ pub fn init(conn: &Connection) -> Result<()> {
             unit_price_cents      INTEGER NOT NULL CHECK (unit_price_cents >= 0),
             reorder_level         INTEGER NOT NULL DEFAULT 10 CHECK (reorder_level >= 0),
             requires_prescription INTEGER NOT NULL DEFAULT 0,
-            controlled            INTEGER NOT NULL DEFAULT 0
+            controlled            INTEGER NOT NULL DEFAULT 0,
+            barcode               TEXT
         );
 
         CREATE TABLE IF NOT EXISTS batches (
@@ -253,6 +254,8 @@ pub fn init(conn: &Connection) -> Result<()> {
     )?;
     // Migrations for databases created by earlier versions.
     add_column_if_missing(conn, "medicines", "controlled", "INTEGER NOT NULL DEFAULT 0")?;
+    add_column_if_missing(conn, "medicines", "barcode", "TEXT")?;
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_medicines_barcode ON medicines(barcode) WHERE barcode IS NOT NULL AND barcode <> ''", [])?;
     add_column_if_missing(conn, "sales", "staff_id", "INTEGER REFERENCES staff(id)")?;
     add_column_if_missing(conn, "returns", "staff_id", "INTEGER REFERENCES staff(id)")?;
     add_column_if_missing(conn, "stock_adjustments", "staff_id", "INTEGER REFERENCES staff(id)")?;
@@ -368,6 +371,7 @@ pub struct MedicineRow {
     pub reorder_level: i64,
     pub rx: bool,
     pub controlled: bool,
+    pub barcode: Option<String>,
     pub in_stock: i64,
 }
 
@@ -393,6 +397,12 @@ pub fn add_medicine(
     Ok(conn.last_insert_rowid())
 }
 
+pub fn set_medicine_barcode(conn: &Connection, medicine_id: i64, barcode: Option<&str>) -> Result<()> {
+    conn.execute("UPDATE medicines SET barcode = ?1 WHERE id = ?2", params![barcode, medicine_id])
+        .context("could not save medicine barcode")?;
+    Ok(())
+}
+
 pub fn list_medicines(conn: &Connection, branch: Option<i64>, query: Option<&str>, today: NaiveDate) -> Result<Vec<MedicineRow>> {
     let like = format!("%{}%", query.unwrap_or(""));
     let mut st = conn.prepare(
@@ -403,13 +413,13 @@ pub fn list_medicines(conn: &Connection, branch: Option<i64>, query: Option<&str
                 COALESCE((SELECT SUM(b.quantity) FROM batches b
                           WHERE b.medicine_id = m.id AND b.expiry_date >= ?2
                             AND (?3 IS NULL OR b.branch_id = ?3)), 0),
-                m.controlled
+                m.controlled, m.barcode
          FROM medicines m
-         WHERE m.name LIKE ?1 OR m.generic_name LIKE ?1 OR m.category LIKE ?1
+         WHERE m.name LIKE ?1 OR m.generic_name LIKE ?1 OR m.category LIKE ?1 OR m.barcode = ?4
          ORDER BY m.name",
     )?;
     let rows = st
-        .query_map(params![like, today.to_string(), branch], |r| {
+        .query_map(params![like, today.to_string(), branch, query.unwrap_or("")], |r| {
             Ok(MedicineRow {
                 id: r.get(0)?,
                 name: r.get(1)?,
@@ -420,6 +430,7 @@ pub fn list_medicines(conn: &Connection, branch: Option<i64>, query: Option<&str
                 rx: r.get(6)?,
                 in_stock: r.get(7)?,
                 controlled: r.get(8)?,
+                barcode: r.get(9)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;

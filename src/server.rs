@@ -1,6 +1,7 @@
-//! Web interface and REST API for the counter: sell, look up stock, alerts, customers and
-//! allergies, returns and the daily report. (Purchasing, invoices, staff administration,
-//! exports and backups stay on the command line.)
+//! Web interface and REST API for the counter: catalogue, sales, batch stock counts, alerts,
+//! customers and allergies, returns, purchasing, supplier invoices and the daily report.
+//! Staff/branch administration, pharmacy receipt settings and audit review are available in the browser;
+//! exports and backups also have command-line workflows.
 //!
 //! Security model, in short:
 //!  * Listens on localhost only unless `--allow-remote` is given: there is no TLS here, so
@@ -27,7 +28,7 @@ use serde_json::{json, Value};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::staff::{self, Role, Staff};
-use crate::{branches, db, safety, tenant};
+use crate::{branches, db, orders, payables, safety, tenant};
 
 const INDEX: &str = include_str!("../web/index.html");
 const APP_JS: &str = include_str!("../web/app.js");
@@ -452,6 +453,88 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
     }
 
     match (&method, segs.as_slice()) {
+        (Method::Get, ["branches"]) => {
+            need(conn, ctx, &me, Role::Admin, "branch.list")?;
+            let rows = branches::list_branches(conn)?;
+            audit(conn, ctx, &me, "branch.list", &format!("listed {} branches", rows.len()));
+            ok(Value::Array(rows.into_iter().map(|b| json!({
+                "id": b.id, "code": b.code, "name": b.name, "active": b.active
+            })).collect()))
+        }
+        (Method::Post, ["branches"]) => {
+            need(conn, ctx, &me, Role::Admin, "branch.add")?;
+            let body = read_json(req)?;
+            let code = text_field(&body, "code", 12)?.ok_or_else(|| ApiError::bad("branch code is required"))?;
+            let name = text_field(&body, "name", 120)?.ok_or_else(|| ApiError::bad("branch name is required"))?;
+            let id = branches::add_branch(conn, &code, &name)?;
+            audit(conn, ctx, &me, "branch.add", &format!("branch {} ({})", code.to_uppercase(), name));
+            created(json!({ "id": id, "code": code.to_uppercase(), "name": name, "active": true }))
+        }
+        (Method::Post, ["branches", code, "close"]) => {
+            need(conn, ctx, &me, Role::Admin, "branch.close")?;
+            branches::set_active(conn, code, false)?;
+            audit(conn, ctx, &me, "branch.close", &format!("closed branch {}", code.to_uppercase()));
+            ok(json!({ "code": code.to_uppercase(), "active": false }))
+        }
+        (Method::Post, ["branches", code, "open"]) => {
+            need(conn, ctx, &me, Role::Admin, "branch.open")?;
+            branches::set_active(conn, code, true)?;
+            audit(conn, ctx, &me, "branch.open", &format!("reopened branch {}", code.to_uppercase()));
+            ok(json!({ "code": code.to_uppercase(), "active": true }))
+        }
+        (Method::Post, ["staff"]) => {
+            need(conn, ctx, &me, Role::Admin, "staff.add")?;
+            let body = read_json(req)?;
+            let username = text_field(&body, "username", 32)?.ok_or_else(|| ApiError::bad("username is required"))?;
+            let full_name = text_field(&body, "full_name", 120)?.ok_or_else(|| ApiError::bad("full name is required"))?;
+            let role_text = text_field(&body, "role", 20)?.ok_or_else(|| ApiError::bad("role is required"))?;
+            let role = match role_text.as_str() {
+                "assistant" => Role::Assistant,
+                "pharmacist" => Role::Pharmacist,
+                "admin" => Role::Admin,
+                _ => return Err(ApiError::bad("role must be assistant, pharmacist or admin")),
+            };
+            let pin = text_field(&body, "pin", 256)?.ok_or_else(|| ApiError::bad("initial PIN is required"))?;
+            let branch_code = text_field(&body, "branch", 12)?;
+            let branch_id = match branch_code.as_deref() {
+                Some(code) => {
+                    let b = branches::by_code(conn, code)?;
+                    branches::require_active(conn, b.id)?;
+                    Some(b.id)
+                }
+                None => None,
+            };
+            let id = staff::add_staff(conn, &username, &full_name, role, &pin, branch_id)?;
+            audit(conn, ctx, &me, "staff.add", &format!("created {role_text} account '{username}'"));
+            created(json!({ "id": id, "username": username, "full_name": full_name, "role": role_text, "branch": branch_code }))
+        }
+        (Method::Get, ["audit"]) => {
+            need(conn, ctx, &me, Role::Admin, "audit.list")?;
+            let user = q.get("user").map(String::as_str).filter(|s| !s.trim().is_empty());
+            let from = q.get("from").filter(|s| !s.is_empty()).map(|s| {
+                s.parse::<NaiveDate>().map_err(|_| ApiError::bad("'from' must be a date like 2026-12-31"))
+            }).transpose()?;
+            let to = q.get("to").filter(|s| !s.is_empty()).map(|s| {
+                s.parse::<NaiveDate>().map_err(|_| ApiError::bad("'to' must be a date like 2026-12-31"))
+            }).transpose()?;
+            if matches!((from, to), (Some(a), Some(b)) if a > b) {
+                return Err(ApiError::bad("'from' must not be after 'to'"));
+            }
+            let limit = q.get("limit").map(|s| s.parse::<i64>()
+                .map_err(|_| ApiError::bad("'limit' must be a number"))).transpose()?.unwrap_or(100);
+            if !(1..=500).contains(&limit) {
+                return Err(ApiError::bad("'limit' must be between 1 and 500"));
+            }
+            let rows = staff::list_audit(conn, user, from, to, limit)?;
+            let (verified, broken_at) = staff::verify_audit(conn)?;
+            ok(json!({
+                "entries": rows.into_iter().map(|row| json!({
+                    "id": row.id, "at": row.at, "username": row.username,
+                    "action": row.action, "detail": row.detail
+                })).collect::<Vec<_>>(),
+                "integrity": { "verified": broken_at.is_none(), "checked": verified, "broken_at": broken_at }
+            }))
+        }
         (Method::Get, ["staff"]) => {
             need(conn, ctx, &me, Role::Admin, "staff.list")?;
             let rows = staff::list_staff(conn)?;
@@ -478,8 +561,230 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
             audit(conn, ctx, &me, "web.logout", "");
             ok(json!({ "ok": true }))
         }
+        (Method::Get, ["pharmacy", "profile"]) => {
+            let keys = ["pharmacy_name", "address", "phone", "email", "kra_pin", "license_no", "receipt_footer"];
+            let mut profile = serde_json::Map::new();
+            for key in keys {
+                let value: String = conn.query_row("SELECT COALESCE((SELECT value FROM meta WHERE key = ?1), '')", [key], |r| r.get(0))
+                    .map_err(|e| ApiError::new(500, format!("could not read pharmacy profile: {e}")))?;
+                profile.insert(key.to_string(), Value::String(value));
+            }
+            ok(Value::Object(profile))
+        }
+        (Method::Put, ["pharmacy", "profile"]) => {
+            need(conn, ctx, &me, Role::Admin, "pharmacy.profile.update")?;
+            let body = read_json(req)?;
+            let fields = [
+                ("pharmacy_name", 120usize), ("address", 240), ("phone", 40),
+                ("email", 120), ("kra_pin", 40), ("license_no", 80), ("receipt_footer", 240),
+            ];
+            for (key, max) in fields {
+                if body.get(key).is_some() {
+                    let value = text_field(&body, key, max)?.unwrap_or_default();
+                    conn.execute(
+                        "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        rusqlite::params![key, value],
+                    ).map_err(|e| ApiError::new(500, format!("could not save pharmacy profile: {e}")))?;
+                }
+            }
+            audit(conn, ctx, &me, "pharmacy.profile.update", "updated pharmacy receipt profile");
+            let keys = ["pharmacy_name", "address", "phone", "email", "kra_pin", "license_no", "receipt_footer"];
+            let mut profile = serde_json::Map::new();
+            for key in keys {
+                let value: String = conn.query_row("SELECT COALESCE((SELECT value FROM meta WHERE key = ?1), '')", [key], |r| r.get(0))
+                    .map_err(|e| ApiError::new(500, format!("could not read pharmacy profile: {e}")))?;
+                profile.insert(key.to_string(), Value::String(value));
+            }
+            ok(Value::Object(profile))
+        }
         (Method::Get, ["me"]) => ok(me_json(conn, &me, ctx.today)?),
 
+
+        // ----- suppliers, purchasing and accounts payable -----
+        (Method::Get, ["suppliers"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "suppliers.list")?;
+            let rows = db::list_suppliers(conn)?;
+            ok(Value::Array(rows.into_iter().map(|(id, name, phone)| json!({"id": id, "name": name, "phone": phone})).collect()))
+        }
+        (Method::Post, ["suppliers"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "suppliers.add")?;
+            let body = read_json(req)?;
+            let name = text_field(&body, "name", 160)?.ok_or_else(|| ApiError::bad("supplier name is required"))?;
+            let phone = text_field(&body, "phone", 50)?;
+            let id = db::add_supplier(conn, &name, phone.as_deref())?;
+            audit(conn, ctx, &me, "supplier.add", &format!("supplier #{id}: {name}"));
+            created(json!({"id": id, "name": name, "phone": phone}))
+        }
+        (Method::Get, ["purchase-orders"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "purchase_orders.list")?;
+            let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
+            let status = q.get("status").map(String::as_str).filter(|s| !s.is_empty());
+            let rows = orders::list_pos(conn, Some(br), status)?;
+            ok(Value::Array(rows.into_iter().map(|p| json!({
+                "id": p.id, "branch": p.branch, "supplier": p.supplier, "status": p.status,
+                "created_at": p.created_at, "lines": p.lines, "total_cents": p.total_cents
+            })).collect()))
+        }
+        (Method::Post, ["purchase-orders"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "purchase_orders.create")?;
+            let body = read_json(req)?;
+            let supplier = text_field(&body, "supplier", 160)?.ok_or_else(|| ApiError::bad("supplier is required"))?;
+            let note = text_field(&body, "note", 500)?;
+            let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
+            let id = orders::create_po(conn, br, Some(&me), &supplier, note.as_deref(), ctx.today)?;
+            audit(conn, ctx, &me, "purchase_order.create", &format!("PO #{id} for {supplier}"));
+            created(json!({"id": id, "status": "draft"}))
+        }
+        (Method::Get, ["purchase-orders", id]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "purchase_orders.show")?;
+            let id: i64 = id.parse().map_err(|_| ApiError::bad("bad purchase order id"))?;
+            let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
+            if orders::po_branch(conn, id)? != br { return Err(ApiError::new(403, "purchase order belongs to another branch")); }
+            let p = orders::get_po(conn, id)?;
+            ok(json!({
+                "id": p.id, "branch": p.branch, "supplier": p.supplier, "status": p.status,
+                "created_at": p.created_at, "ordered_at": p.ordered_at, "note": p.note,
+                "created_by": p.created_by, "total_cents": p.total_cents,
+                "lines": p.lines.into_iter().map(|l| json!({
+                    "medicine": l.medicine, "qty_ordered": l.qty_ordered,
+                    "qty_received": l.qty_received, "unit_cost_cents": l.unit_cost_cents
+                })).collect::<Vec<_>>()
+            }))
+        }
+        (Method::Post, ["purchase-orders", id, "lines"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "purchase_orders.edit")?;
+            let id: i64 = id.parse().map_err(|_| ApiError::bad("bad purchase order id"))?;
+            let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
+            if orders::po_branch(conn, id)? != br { return Err(ApiError::new(403, "purchase order belongs to another branch")); }
+            let body = read_json(req)?;
+            let medicine = text_field(&body, "medicine", 160)?.ok_or_else(|| ApiError::bad("medicine is required"))?;
+            let qty = body.get("qty").and_then(Value::as_i64).filter(|n| (1..=100000).contains(n))
+                .ok_or_else(|| ApiError::bad("qty must be between 1 and 100000"))?;
+            let cost = text_field(&body, "unit_cost", 40)?.map(|s| db::parse_money(&s)).transpose()?;
+            orders::add_line(conn, id, &medicine, qty, cost)?;
+            audit(conn, ctx, &me, "purchase_order.line", &format!("PO #{id}: {medicine} x{qty}"));
+            ok(json!({"ok": true}))
+        }
+        (Method::Post, ["purchase-orders", id, "send"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "purchase_orders.send")?;
+            let id: i64 = id.parse().map_err(|_| ApiError::bad("bad purchase order id"))?;
+            let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
+            if orders::po_branch(conn, id)? != br { return Err(ApiError::new(403, "purchase order belongs to another branch")); }
+            orders::send_po(conn, id, ctx.today)?;
+            audit(conn, ctx, &me, "purchase_order.send", &format!("PO #{id}"));
+            ok(json!({"ok": true, "status": "ordered"}))
+        }
+        (Method::Post, ["purchase-orders", id, "receive"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "purchase_orders.receive")?;
+            let id: i64 = id.parse().map_err(|_| ApiError::bad("bad purchase order id"))?;
+            let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
+            if orders::po_branch(conn, id)? != br { return Err(ApiError::new(403, "purchase order belongs to another branch")); }
+            let body = read_json(req)?;
+            let rows = body.get("lines").and_then(Value::as_array).ok_or_else(|| ApiError::bad("lines must be a list"))?;
+            if rows.is_empty() || rows.len() > 100 { return Err(ApiError::bad("receive between 1 and 100 lines")); }
+            let lines = rows.iter().map(|line| {
+                let medicine = text_field(line, "medicine", 160)?.ok_or_else(|| ApiError::bad("medicine is required"))?;
+                let qty = line.get("qty").and_then(Value::as_i64).filter(|n| (1..=100000).contains(n))
+                    .ok_or_else(|| ApiError::bad("qty must be between 1 and 100000"))?;
+                let batch = text_field(line, "batch", 100)?.ok_or_else(|| ApiError::bad("batch number is required"))?;
+                let expiry = text_field(line, "expiry", 10)?.ok_or_else(|| ApiError::bad("expiry date is required"))?
+                    .parse::<NaiveDate>().map_err(|_| ApiError::bad("expiry must be YYYY-MM-DD"))?;
+                Ok(orders::ReceiveLine { medicine, qty, batch, expiry })
+            }).collect::<std::result::Result<Vec<_>, ApiError>>()?;
+            let status = orders::receive_po(conn, br, Some(&me), id, &lines, ctx.today)?;
+            audit(conn, ctx, &me, "purchase_order.receive", &format!("PO #{id}; status {status}"));
+            ok(json!({"ok": true, "status": status}))
+        }
+        (Method::Get, ["supplier-invoices"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "supplier_invoices.list")?;
+            let supplier = q.get("supplier").map(String::as_str).filter(|s| !s.is_empty());
+            let unpaid = q.get("unpaid").map(|s| s == "true").unwrap_or(false);
+            let rows = payables::list_invoices(conn, supplier, unpaid, ctx.today)?;
+            ok(Value::Array(rows.into_iter().map(|i| json!({
+                "id": i.id, "supplier": i.supplier, "invoice_no": i.invoice_no,
+                "issued_on": i.issued_on, "due_on": i.due_on, "amount_cents": i.amount_cents,
+                "paid_cents": i.paid_cents, "balance_cents": i.balance(), "status": i.status
+            })).collect()))
+        }
+        (Method::Post, ["supplier-invoices"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "supplier_invoices.add")?;
+            let body = read_json(req)?;
+            let supplier = text_field(&body, "supplier", 160)?.ok_or_else(|| ApiError::bad("supplier is required"))?;
+            let invoice_no = text_field(&body, "invoice_no", 100)?.ok_or_else(|| ApiError::bad("invoice number is required"))?;
+            let amount = text_field(&body, "amount", 40)?.ok_or_else(|| ApiError::bad("amount is required"))?;
+            let amount_cents = db::parse_money(&amount)?;
+            let issued = text_field(&body, "issued_on", 10)?.ok_or_else(|| ApiError::bad("issue date is required"))?
+                .parse::<NaiveDate>().map_err(|_| ApiError::bad("issued_on must be YYYY-MM-DD"))?;
+            let due = text_field(&body, "due_on", 10)?.ok_or_else(|| ApiError::bad("due date is required"))?
+                .parse::<NaiveDate>().map_err(|_| ApiError::bad("due_on must be YYYY-MM-DD"))?;
+            let po_id = opt_i64(&body, "po_id")?;
+            let note = text_field(&body, "note", 500)?;
+            let added = payables::add_invoice(conn, Some(&me), &supplier, &invoice_no, amount_cents, issued, due, po_id, note.as_deref(), ctx.today)?;
+            audit(conn, ctx, &me, "supplier_invoice.add", &format!("invoice #{} for {supplier}, amount {}", added.id, db::fmt_money(amount_cents)));
+            created(json!({"id": added.id, "warning": added.warning}))
+        }
+        (Method::Get, ["supplier-invoices", id]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "supplier_invoices.show")?;
+            let id: i64 = id.parse().map_err(|_| ApiError::bad("bad invoice id"))?;
+            let i = payables::get_invoice(conn, id, ctx.today)?;
+            ok(json!({
+                "id": i.id, "supplier": i.supplier, "invoice_no": i.invoice_no, "po_id": i.po_id,
+                "issued_on": i.issued_on, "due_on": i.due_on, "amount_cents": i.amount_cents,
+                "paid_cents": i.paid_cents, "balance_cents": i.amount_cents - i.paid_cents,
+                "status": i.status, "note": i.note,
+                "payments": i.payments.into_iter().map(|p| json!({
+                    "paid_on": p.paid_on, "amount_cents": p.amount_cents, "method": p.method,
+                    "reference": p.reference, "paid_by": p.paid_by
+                })).collect::<Vec<_>>()
+            }))
+        }
+        (Method::Post, ["supplier-invoices", id, "payments"]) => {
+            need(conn, ctx, &me, Role::Admin, "supplier_invoices.pay")?;
+            let id: i64 = id.parse().map_err(|_| ApiError::bad("bad invoice id"))?;
+            let body = read_json(req)?;
+            let amount = text_field(&body, "amount", 40)?.ok_or_else(|| ApiError::bad("payment amount is required"))?;
+            let amount_cents = db::parse_money(&amount)?;
+            let method = text_field(&body, "method", 20)?.ok_or_else(|| ApiError::bad("payment method is required"))?;
+            let reference = text_field(&body, "reference", 120)?;
+            let balance = payables::pay_invoice(conn, Some(&me), id, amount_cents, &method, reference.as_deref(), ctx.today)?;
+            audit(conn, ctx, &me, "supplier_invoice.payment", &format!("invoice #{id}; payment {}; remaining {}", db::fmt_money(amount_cents), db::fmt_money(balance)));
+            ok(json!({"ok": true, "balance_cents": balance}))
+        }
+        (Method::Post, ["supplier-invoices", id, "void"]) => {
+            need(conn, ctx, &me, Role::Admin, "supplier_invoices.void")?;
+            let id: i64 = id.parse().map_err(|_| ApiError::bad("bad invoice id"))?;
+            payables::void_invoice(conn, id)?;
+            audit(conn, ctx, &me, "supplier_invoice.void", &format!("invoice #{id}"));
+            ok(json!({"ok": true, "status": "void"}))
+        }
+
+        (Method::Post, ["medicines"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "medicines.add")?;
+            let body = read_json(req)?;
+            let name = text_field(&body, "name", 160)?.ok_or_else(|| ApiError::bad("medicine name is required"))?;
+            let generic = text_field(&body, "generic", 160)?;
+            let category = text_field(&body, "category", 100)?;
+            let price = text_field(&body, "price", 40)?.ok_or_else(|| ApiError::bad("selling price is required"))?;
+            let price_cents = db::parse_money(&price)?;
+            let reorder = body.get("reorder_level").and_then(Value::as_i64)
+                .filter(|n| (0..=1_000_000).contains(n))
+                .ok_or_else(|| ApiError::bad("reorder_level must be between 0 and 1000000"))?;
+            let rx = match body.get("rx") { None => false, Some(Value::Bool(v)) => *v, _ => return Err(ApiError::bad("rx must be true or false")) };
+            let controlled = match body.get("controlled") { None => false, Some(Value::Bool(v)) => *v, _ => return Err(ApiError::bad("controlled must be true or false")) };
+            let barcode = text_field(&body, "barcode", 64)?.filter(|v| !v.trim().is_empty());
+            if let Some(code) = barcode.as_deref() {
+                if code.len() < 4 || !code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+                    return Err(ApiError::bad("barcode must be 4-64 letters, digits, hyphens or underscores"));
+                }
+                let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM medicines WHERE barcode = ?1)", [code], |r| r.get(0)).map_err(anyhow::Error::from)?;
+                if exists { return Err(ApiError::bad("barcode is already assigned to another medicine")); }
+            }
+            let id = db::add_medicine(conn, &name, generic.as_deref(), category.as_deref(), price_cents, reorder, rx, controlled)?;
+            if let Some(code) = barcode.as_deref() { db::set_medicine_barcode(conn, id, Some(code))?; }
+            audit(conn, ctx, &me, "medicine.add", &format!("medicine #{id}: {name}"));
+            created(json!({ "id": id, "name": name, "generic": generic, "category": category, "barcode": barcode,
+                "price_cents": price_cents, "reorder_level": reorder, "rx": rx || controlled, "controlled": controlled }))
+        }
         (Method::Get, ["medicines"]) => {
             need(conn, ctx, &me, Role::Assistant, "medicines")?;
             let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
@@ -488,13 +793,55 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
                 rows.into_iter()
                     .map(|m| {
                         json!({
-                            "id": m.id, "name": m.name, "generic": m.generic_name, "category": m.category,
+                            "id": m.id, "name": m.name, "generic": m.generic_name, "category": m.category, "barcode": m.barcode,
                             "price_cents": m.price_cents, "stock": m.in_stock, "reorder_level": m.reorder_level,
                             "type": if m.controlled { "controlled" } else if m.rx { "rx" } else { "otc" },
                         })
                     })
                     .collect(),
             ))
+        }
+        (Method::Post, ["stock", "write-off-expired"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "stock.write_off")?;
+            let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
+            let removed = db::write_off_expired(conn, br, Some(&me), ctx.today)?;
+            let total_units: i64 = removed.iter().map(|e| e.quantity).sum();
+            let items: Vec<Value> = removed.iter().map(|e| json!({
+                "medicine": e.medicine, "batch": e.batch_no, "expiry": e.expiry, "quantity": e.quantity
+            })).collect();
+            audit(conn, ctx, &me, "stock.write_off_expired", &format!(
+                "{} expired batches, {} units", removed.len(), total_units
+            ));
+            ok(json!({ "items": items, "batches": removed.len(), "total_units": total_units }))
+        }
+        (Method::Post, ["stock", "adjust"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "stock.adjust")?;
+            let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
+            let body = read_json(req)?;
+            let medicine = text_field(&body, "medicine", 160)?.ok_or_else(|| ApiError::bad("medicine is required"))?;
+            let batch = text_field(&body, "batch", 100)?.ok_or_else(|| ApiError::bad("batch number is required"))?;
+            let delta = body.get("delta").and_then(Value::as_i64)
+                .filter(|n| (-1_000_000..=1_000_000).contains(n) && *n != 0)
+                .ok_or_else(|| ApiError::bad("adjustment must be a non-zero quantity between -1000000 and 1000000"))?;
+            let reason = text_field(&body, "reason", 300)?.ok_or_else(|| ApiError::bad("a reason is required for stock adjustments"))?;
+            let quantity = db::adjust_stock(conn, br, Some(&me), &medicine, &batch, delta, &reason, ctx.today)?;
+            audit(conn, ctx, &me, "stock.adjust", &format!("{medicine} batch {batch}: {delta:+} ({reason}); {quantity} remaining"));
+            ok(json!({ "medicine": medicine, "batch": batch, "delta": delta, "quantity": quantity, "reason": reason }))
+        }
+        (Method::Post, ["stock", "count"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "stock.count")?;
+            let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
+            let body = read_json(req)?;
+            let medicine = text_field(&body, "medicine", 160)?.ok_or_else(|| ApiError::bad("medicine is required"))?;
+            let batch = text_field(&body, "batch", 100)?.ok_or_else(|| ApiError::bad("batch number is required"))?;
+            let counted = body.get("counted").and_then(Value::as_i64)
+                .filter(|n| (0..=1_000_000).contains(n))
+                .ok_or_else(|| ApiError::bad("counted quantity must be between 0 and 1000000"))?;
+            let note = text_field(&body, "note", 300)?.unwrap_or_default();
+            let result = db::count_stock(conn, br, Some(&me), &medicine, &batch, counted, &note, ctx.today)?;
+            audit(conn, ctx, &me, "stock.count", &format!("{medicine} batch {batch}: {} -> {counted}", result.system_qty));
+            ok(json!({ "system_qty": result.system_qty, "counted": result.counted,
+                "delta": result.delta, "unexplained": result.unexplained }))
         }
         (Method::Get, ["stock"]) => {
             need(conn, ctx, &me, Role::Assistant, "stock")?;

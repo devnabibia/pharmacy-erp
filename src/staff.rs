@@ -48,7 +48,9 @@ pub struct Staff {
 pub const MIN_PIN_LEN: usize = 6;
 pub const MAX_FAILED: i64 = 5;
 pub const LOCK_SECONDS: i64 = 15 * 60;
-const ITERATIONS: u32 = if cfg!(test) { 1_000 } else { 120_000 };
+const LEGACY_ITERATIONS: u32 = if cfg!(test) { 1_000 } else { 120_000 };
+// OWASP's PBKDF2-HMAC-SHA256 baseline for password storage.
+const PBKDF2_ITERATIONS: u32 = if cfg!(test) { 1_000 } else { 600_000 };
 const INVALID: &str = "invalid username or PIN";
 
 // ---------- hashing ----------
@@ -57,11 +59,74 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Salted, iterated SHA-256. Adequate for a local PIN gate with lockout; a server
-/// exposed to the internet should use argon2/scrypt instead.
+fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+    let mut block = [0u8; 64];
+    if key.len() > block.len() {
+        let digest = Sha256::digest(key);
+        block[..32].copy_from_slice(&digest);
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let mut inner_pad = [0x36u8; 64];
+    let mut outer_pad = [0x5cu8; 64];
+    for i in 0..64 {
+        inner_pad[i] ^= block[i];
+        outer_pad[i] ^= block[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(inner_pad);
+    inner.update(message);
+    let inner_digest = inner.finalize();
+    let mut outer = Sha256::new();
+    outer.update(outer_pad);
+    outer.update(inner_digest);
+    let digest = outer.finalize();
+    let mut output = [0u8; 32];
+    output.copy_from_slice(&digest);
+    output
+}
+
+fn pbkdf2_sha256(password: &[u8], salt: &[u8], iterations: u32) -> [u8; 32] {
+    let mut first_block = Vec::with_capacity(salt.len() + 4);
+    first_block.extend_from_slice(salt);
+    first_block.extend_from_slice(&1u32.to_be_bytes());
+    let mut u = hmac_sha256(password, &first_block);
+    let mut output = u;
+    for _ in 1..iterations {
+        u = hmac_sha256(password, &u);
+        for i in 0..32 {
+            output[i] ^= u[i];
+        }
+    }
+    output
+}
+
+/// New hashes use PBKDF2-HMAC-SHA256. The stored prefix records the work factor so
+/// it can be increased later without losing the ability to verify existing accounts.
 fn hash_pin(salt: &str, pin: &str) -> String {
+    let digest = pbkdf2_sha256(pin.as_bytes(), salt.as_bytes(), PBKDF2_ITERATIONS);
+    "pbkdf2-sha256$".to_string() + &PBKDF2_ITERATIONS.to_string() + "$" + &hex(&digest)
+}
+
+/// Verify current PBKDF2 hashes and the previous iterated-SHA256 format.
+/// Legacy hashes are upgraded after the next successful login.
+fn verify_pin(salt: &str, pin: &str, stored: &str) -> bool {
+    if let Some(encoded) = stored.strip_prefix("pbkdf2-sha256$") {
+        let Some((rounds, expected)) = encoded.split_once("$") else { return false };
+        let Ok(rounds) = rounds.parse::<u32>() else { return false };
+        if !(1..=2_000_000).contains(&rounds) || expected.len() != 64 {
+            return false;
+        }
+        let actual = hex(&pbkdf2_sha256(pin.as_bytes(), salt.as_bytes(), rounds));
+        ct_eq(&actual, expected)
+    } else {
+        ct_eq(&legacy_hash_pin(salt, pin), stored)
+    }
+}
+
+fn legacy_hash_pin(salt: &str, pin: &str) -> String {
     let mut digest = Sha256::digest([salt.as_bytes(), pin.as_bytes()].concat());
-    for _ in 0..ITERATIONS {
+    for _ in 0..LEGACY_ITERATIONS {
         let mut h = Sha256::new();
         h.update(digest);
         h.update(salt.as_bytes());
@@ -163,7 +228,7 @@ pub fn authenticate(conn: &Connection, username: &str, pin: &str, now: i64) -> R
         let mins = (row.locked_until - now + 59) / 60;
         bail!("account '{}' is locked after too many failed attempts; try again in {mins} minute(s)", row.username);
     }
-    if !ct_eq(&hash_pin(&row.salt, pin), &row.hash) {
+    if !verify_pin(&row.salt, pin, &row.hash) {
         let failed = row.failed + 1;
         if failed >= MAX_FAILED {
             conn.execute(
@@ -177,6 +242,9 @@ pub fn authenticate(conn: &Connection, username: &str, pin: &str, now: i64) -> R
     }
     if !row.active {
         bail!("account '{}' has been deactivated", row.username);
+    }
+    if !row.hash.starts_with("pbkdf2-sha256$") {
+        conn.execute("UPDATE staff SET pin_hash = ?1 WHERE id = ?2", params![hash_pin(&row.salt, pin), row.id])?;
     }
     conn.execute("UPDATE staff SET failed_attempts = 0, locked_until = 0 WHERE id = ?1", [row.id])?;
     Ok(Staff {
@@ -378,18 +446,34 @@ pub fn log(
     action: &str,
     detail: &str,
 ) -> Result<()> {
-    let prev: String = conn
-        .query_row("SELECT hash FROM audit_log ORDER BY id DESC LIMIT 1", [], |r| r.get(0))
-        .optional()?
-        .unwrap_or_else(|| "genesis".to_string());
-    let sid = staff.map(|s| s.id);
-    let uname = staff.map(|s| s.username.as_str()).or(username).unwrap_or("(setup)");
-    let hash = chain_hash(&prev, at, sid, uname, action, detail);
-    conn.execute(
-        "INSERT INTO audit_log (at, staff_id, username, action, detail, prev_hash, hash)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![at, sid, uname, action, detail, prev, hash],
-    )?;
+    // Multiple HTTP workers use separate SQLite connections. Acquire the
+    // write lock before reading the predecessor so concurrent audit writes
+    // cannot fork the chain from the same hash. execute_batch works with the
+    // shared immutable Connection references used throughout this module.
+    conn.execute_batch("BEGIN IMMEDIATE")?;
+    let result: Result<()> = (|| {
+        let prev: String = conn
+            .query_row("SELECT hash FROM audit_log ORDER BY id DESC LIMIT 1", [], |r| r.get(0))
+            .optional()?
+            .unwrap_or_else(|| "genesis".to_string());
+        let sid = staff.map(|s| s.id);
+        let uname = staff.map(|s| s.username.as_str()).or(username).unwrap_or("(setup)");
+        let hash = chain_hash(&prev, at, sid, uname, action, detail);
+        conn.execute(
+            "INSERT INTO audit_log (at, staff_id, username, action, detail, prev_hash, hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![at, sid, uname, action, detail, prev, hash],
+        )?;
+        Ok(())
+    })();
+
+    match result {
+        Ok(()) => conn.execute_batch("COMMIT")?,
+        Err(err) => {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(err);
+        }
+    }
     Ok(())
 }
 
@@ -470,6 +554,31 @@ mod tests {
     }
 
     #[test]
+    fn pbkdf2_hmac_sha256_matches_rfc_vector() {
+        assert_eq!(
+            hex(&pbkdf2_sha256(b"password", b"salt", 1)),
+            "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
+        );
+    }
+
+    #[test]
+    fn successful_login_upgrades_legacy_pin_hash() {
+        let c = conn();
+        add_staff(&c, "legacy", "Legacy User", Role::Admin, "secret1", None).unwrap();
+        let salt: String = c.query_row("SELECT pin_salt FROM staff WHERE username='legacy'", [], |r| r.get(0)).unwrap();
+        c.execute(
+            "UPDATE staff SET pin_hash = ?1 WHERE username = 'legacy'",
+            [legacy_hash_pin(&salt, "secret1")],
+        ).unwrap();
+
+        assert!(authenticate(&c, "legacy", "secret1", 1_000).is_ok());
+        let stored: String = c.query_row("SELECT pin_hash FROM staff WHERE username='legacy'", [], |r| r.get(0)).unwrap();
+        assert!(stored.starts_with("pbkdf2-sha256$"), "legacy hash was not upgraded");
+        assert!(authenticate(&c, "legacy", "secret1", 1_001).is_ok());
+        assert!(authenticate(&c, "legacy", "wrong-pin", 1_002).is_err());
+    }
+
+    #[test]
     fn administrator_pin_reset_invalidates_existing_sessions_and_replaces_pin() {
         let c = conn();
         let id = add_staff(&c, "owner", "Owner", Role::Admin, "old-pin-1", None).unwrap();
@@ -519,7 +628,7 @@ mod tests {
         let e2 = authenticate(&c, "nobody", "123456", 0).unwrap_err().to_string();
         assert_eq!(e1, e2, "must not reveal which usernames exist");
         let stored: String = c.query_row("SELECT pin_hash FROM staff", [], |r| r.get(0)).unwrap();
-        assert!(!stored.contains("123456") && stored.len() == 64);
+        assert!(!stored.contains("123456") && stored.starts_with("pbkdf2-sha256$"));
     }
 
     #[test]

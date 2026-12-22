@@ -3,7 +3,7 @@
 set -euo pipefail
 : "${BIN:?}" "${DB:?}"
 P="$BIN --db $DB --today 2026-12-19"
-q() { "$@" >/dev/null; }
+q() { if ! "$@" >/dev/null; then printf "seed command failed:" >&2; printf " %q" "$@" >&2; printf "\\n" >&2; return 1; fi; }
 
 # Two branches, a small catalogue, two customers (set-up mode: no accounts yet, so access is open)
 q $P branch add ELD --name "Eldoret Town"
