@@ -225,6 +225,7 @@ pub fn backup_all(registry: &Connection, registry_path: &Path, root: &Path, dest
         let registry_check = Connection::open(&registry_copy)?;
         let registry_integrity: String = registry_check.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
         if registry_integrity != "ok" { bail!("registry backup failed integrity check: {registry_integrity}"); }
+        crate::export::verify_foreign_keys(&registry_check, "registry backup")?;
         drop(registry_check);
 
         let mut results = Vec::new();
@@ -264,6 +265,7 @@ pub fn restore_all(backup_dir: &Path, registry_destination: &Path, tenant_root_d
     let source_registry_conn = Connection::open(&source_registry)?;
     let integrity: String = source_registry_conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
     if integrity != "ok" { bail!("registry backup failed integrity check: {integrity}"); }
+    crate::export::verify_foreign_keys(&source_registry_conn, "source registry backup")?;
     let pharmacies = list(&source_registry_conn)?;
 
     let registry_parent = registry_destination.parent().unwrap_or(Path::new("."));
@@ -331,11 +333,13 @@ pub fn restore_all(backup_dir: &Path, registry_destination: &Path, tenant_root_d
         let restored_registry = Connection::open(&registry_dest)?;
         let restored_integrity: String = restored_registry.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
         if restored_integrity != "ok" { bail!("restored registry failed integrity check: {restored_integrity}"); }
+        crate::export::verify_foreign_keys(&restored_registry, "restored registry")?;
         for pharmacy in list(&restored_registry)? {
             let path = tenant_dest.join(database_file(&pharmacy.slug)?);
             let conn = Connection::open(path)?;
             let check: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
             if check != "ok" { bail!("restored database for {} failed integrity check: {check}", pharmacy.slug); }
+            crate::export::verify_foreign_keys(&conn, &format!("restored database for {}", pharmacy.slug))?;
             let (_, broken) = staff::verify_audit(&conn)?;
             if broken.is_some() { bail!("restored database for {} has a broken audit chain", pharmacy.slug); }
         }
