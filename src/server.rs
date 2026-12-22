@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::staff::{self, Role, Staff};
-use crate::{branches, db, safety, tenant};
+use crate::{branches, db, orders, payables, safety, tenant};
 
 const INDEX: &str = include_str!("../web/index.html");
 const APP_JS: &str = include_str!("../web/app.js");
@@ -479,6 +479,165 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
             ok(json!({ "ok": true }))
         }
         (Method::Get, ["me"]) => ok(me_json(conn, &me, ctx.today)?),
+
+
+        // ----- suppliers, purchasing and accounts payable -----
+        (Method::Get, ["suppliers"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "suppliers.list")?;
+            let rows = db::list_suppliers(conn)?;
+            ok(Value::Array(rows.into_iter().map(|(id, name, phone)| json!({"id": id, "name": name, "phone": phone})).collect()))
+        }
+        (Method::Post, ["suppliers"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "suppliers.add")?;
+            let body = read_json(req)?;
+            let name = text_field(&body, "name", 160)?.ok_or_else(|| ApiError::bad("supplier name is required"))?;
+            let phone = text_field(&body, "phone", 50)?;
+            let id = db::add_supplier(conn, &name, phone.as_deref())?;
+            audit(conn, ctx, &me, "supplier.add", &format!("supplier #{id}: {name}"));
+            created(json!({"id": id, "name": name, "phone": phone}))
+        }
+        (Method::Get, ["purchase-orders"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "purchase_orders.list")?;
+            let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
+            let status = q.get("status").map(String::as_str).filter(|s| !s.is_empty());
+            let rows = orders::list_pos(conn, Some(br), status)?;
+            ok(Value::Array(rows.into_iter().map(|p| json!({
+                "id": p.id, "branch": p.branch, "supplier": p.supplier, "status": p.status,
+                "created_at": p.created_at, "lines": p.lines, "total_cents": p.total_cents
+            })).collect()))
+        }
+        (Method::Post, ["purchase-orders"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "purchase_orders.create")?;
+            let body = read_json(req)?;
+            let supplier = text_field(&body, "supplier", 160)?.ok_or_else(|| ApiError::bad("supplier is required"))?;
+            let note = text_field(&body, "note", 500)?;
+            let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
+            let id = orders::create_po(conn, br, Some(&me), &supplier, note.as_deref(), ctx.today)?;
+            audit(conn, ctx, &me, "purchase_order.create", &format!("PO #{id} for {supplier}"));
+            created(json!({"id": id, "status": "draft"}))
+        }
+        (Method::Get, ["purchase-orders", id]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "purchase_orders.show")?;
+            let id: i64 = id.parse().map_err(|_| ApiError::bad("bad purchase order id"))?;
+            let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
+            if orders::po_branch(conn, id)? != br { return Err(ApiError::new(403, "purchase order belongs to another branch")); }
+            let p = orders::get_po(conn, id)?;
+            ok(json!({
+                "id": p.id, "branch": p.branch, "supplier": p.supplier, "status": p.status,
+                "created_at": p.created_at, "ordered_at": p.ordered_at, "note": p.note,
+                "created_by": p.created_by, "total_cents": p.total_cents,
+                "lines": p.lines.into_iter().map(|l| json!({
+                    "medicine": l.medicine, "qty_ordered": l.qty_ordered,
+                    "qty_received": l.qty_received, "unit_cost_cents": l.unit_cost_cents
+                })).collect::<Vec<_>>()
+            }))
+        }
+        (Method::Post, ["purchase-orders", id, "lines"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "purchase_orders.edit")?;
+            let id: i64 = id.parse().map_err(|_| ApiError::bad("bad purchase order id"))?;
+            let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
+            if orders::po_branch(conn, id)? != br { return Err(ApiError::new(403, "purchase order belongs to another branch")); }
+            let body = read_json(req)?;
+            let medicine = text_field(&body, "medicine", 160)?.ok_or_else(|| ApiError::bad("medicine is required"))?;
+            let qty = body.get("qty").and_then(Value::as_i64).filter(|n| (1..=100000).contains(n))
+                .ok_or_else(|| ApiError::bad("qty must be between 1 and 100000"))?;
+            let cost = text_field(&body, "unit_cost", 40)?.map(|s| db::parse_money(&s)).transpose()?;
+            orders::add_line(conn, id, &medicine, qty, cost)?;
+            audit(conn, ctx, &me, "purchase_order.line", &format!("PO #{id}: {medicine} x{qty}"));
+            ok(json!({"ok": true}))
+        }
+        (Method::Post, ["purchase-orders", id, "send"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "purchase_orders.send")?;
+            let id: i64 = id.parse().map_err(|_| ApiError::bad("bad purchase order id"))?;
+            let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
+            if orders::po_branch(conn, id)? != br { return Err(ApiError::new(403, "purchase order belongs to another branch")); }
+            orders::send_po(conn, id, ctx.today)?;
+            audit(conn, ctx, &me, "purchase_order.send", &format!("PO #{id}"));
+            ok(json!({"ok": true, "status": "ordered"}))
+        }
+        (Method::Post, ["purchase-orders", id, "receive"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "purchase_orders.receive")?;
+            let id: i64 = id.parse().map_err(|_| ApiError::bad("bad purchase order id"))?;
+            let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
+            if orders::po_branch(conn, id)? != br { return Err(ApiError::new(403, "purchase order belongs to another branch")); }
+            let body = read_json(req)?;
+            let rows = body.get("lines").and_then(Value::as_array).ok_or_else(|| ApiError::bad("lines must be a list"))?;
+            if rows.is_empty() || rows.len() > 100 { return Err(ApiError::bad("receive between 1 and 100 lines")); }
+            let lines = rows.iter().map(|line| {
+                let medicine = text_field(line, "medicine", 160)?.ok_or_else(|| ApiError::bad("medicine is required"))?;
+                let qty = line.get("qty").and_then(Value::as_i64).filter(|n| (1..=100000).contains(n))
+                    .ok_or_else(|| ApiError::bad("qty must be between 1 and 100000"))?;
+                let batch = text_field(line, "batch", 100)?.ok_or_else(|| ApiError::bad("batch number is required"))?;
+                let expiry = text_field(line, "expiry", 10)?.ok_or_else(|| ApiError::bad("expiry date is required"))?
+                    .parse::<NaiveDate>().map_err(|_| ApiError::bad("expiry must be YYYY-MM-DD"))?;
+                Ok(orders::ReceiveLine { medicine, qty, batch, expiry })
+            }).collect::<Result<Vec<_>, ApiError>>()?;
+            let status = orders::receive_po(conn, br, Some(&me), id, &lines, ctx.today)?;
+            audit(conn, ctx, &me, "purchase_order.receive", &format!("PO #{id}; status {status}"));
+            ok(json!({"ok": true, "status": status}))
+        }
+        (Method::Get, ["supplier-invoices"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "supplier_invoices.list")?;
+            let supplier = q.get("supplier").map(String::as_str).filter(|s| !s.is_empty());
+            let unpaid = q.get("unpaid").map(|s| s == "true").unwrap_or(false);
+            let rows = payables::list_invoices(conn, supplier, unpaid, ctx.today)?;
+            ok(Value::Array(rows.into_iter().map(|i| json!({
+                "id": i.id, "supplier": i.supplier, "invoice_no": i.invoice_no,
+                "issued_on": i.issued_on, "due_on": i.due_on, "amount_cents": i.amount_cents,
+                "paid_cents": i.paid_cents, "balance_cents": i.balance(), "status": i.status
+            })).collect()))
+        }
+        (Method::Post, ["supplier-invoices"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "supplier_invoices.add")?;
+            let body = read_json(req)?;
+            let supplier = text_field(&body, "supplier", 160)?.ok_or_else(|| ApiError::bad("supplier is required"))?;
+            let invoice_no = text_field(&body, "invoice_no", 100)?.ok_or_else(|| ApiError::bad("invoice number is required"))?;
+            let amount = text_field(&body, "amount", 40)?.ok_or_else(|| ApiError::bad("amount is required"))?;
+            let amount_cents = db::parse_money(&amount)?;
+            let issued = text_field(&body, "issued_on", 10)?.ok_or_else(|| ApiError::bad("issue date is required"))?
+                .parse::<NaiveDate>().map_err(|_| ApiError::bad("issued_on must be YYYY-MM-DD"))?;
+            let due = text_field(&body, "due_on", 10)?.ok_or_else(|| ApiError::bad("due date is required"))?
+                .parse::<NaiveDate>().map_err(|_| ApiError::bad("due_on must be YYYY-MM-DD"))?;
+            let po_id = opt_i64(&body, "po_id")?;
+            let note = text_field(&body, "note", 500)?;
+            let added = payables::add_invoice(conn, Some(&me), &supplier, &invoice_no, amount_cents, issued, due, po_id, note.as_deref(), ctx.today)?;
+            audit(conn, ctx, &me, "supplier_invoice.add", &format!("invoice #{} for {supplier}, amount {}", added.id, db::fmt_money(amount_cents)));
+            created(json!({"id": added.id, "warning": added.warning}))
+        }
+        (Method::Get, ["supplier-invoices", id]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "supplier_invoices.show")?;
+            let id: i64 = id.parse().map_err(|_| ApiError::bad("bad invoice id"))?;
+            let i = payables::get_invoice(conn, id, ctx.today)?;
+            ok(json!({
+                "id": i.id, "supplier": i.supplier, "invoice_no": i.invoice_no, "po_id": i.po_id,
+                "issued_on": i.issued_on, "due_on": i.due_on, "amount_cents": i.amount_cents,
+                "paid_cents": i.paid_cents, "balance_cents": i.amount_cents - i.paid_cents,
+                "status": i.status, "note": i.note,
+                "payments": i.payments.into_iter().map(|p| json!({
+                    "paid_on": p.paid_on, "amount_cents": p.amount_cents, "method": p.method,
+                    "reference": p.reference, "paid_by": p.paid_by
+                })).collect::<Vec<_>>()
+            }))
+        }
+        (Method::Post, ["supplier-invoices", id, "payments"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "supplier_invoices.pay")?;
+            let id: i64 = id.parse().map_err(|_| ApiError::bad("bad invoice id"))?;
+            let body = read_json(req)?;
+            let amount = text_field(&body, "amount", 40)?.ok_or_else(|| ApiError::bad("payment amount is required"))?;
+            let amount_cents = db::parse_money(&amount)?;
+            let method = text_field(&body, "method", 20)?.ok_or_else(|| ApiError::bad("payment method is required"))?;
+            let reference = text_field(&body, "reference", 120)?;
+            let balance = payables::pay_invoice(conn, Some(&me), id, amount_cents, &method, reference.as_deref(), ctx.today)?;
+            audit(conn, ctx, &me, "supplier_invoice.payment", &format!("invoice #{id}; payment {}; remaining {}", db::fmt_money(amount_cents), db::fmt_money(balance)));
+            ok(json!({"ok": true, "balance_cents": balance}))
+        }
+        (Method::Post, ["supplier-invoices", id, "void"]) => {
+            need(conn, ctx, &me, Role::Admin, "supplier_invoices.void")?;
+            let id: i64 = id.parse().map_err(|_| ApiError::bad("bad invoice id"))?;
+            payables::void_invoice(conn, id)?;
+            audit(conn, ctx, &me, "supplier_invoice.void", &format!("invoice #{id}"));
+            ok(json!({"ok": true, "status": "void"}))
+        }
 
         (Method::Get, ["medicines"]) => {
             need(conn, ctx, &me, Role::Assistant, "medicines")?;
