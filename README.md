@@ -8,7 +8,7 @@ See the [production readiness checklist](docs/PRODUCTION_READINESS.md) before us
 ## What it does
 - **Stock** by batch with expiry dates; sales draw the earliest-expiring stock first and never sell expired stock
 - **Stock ledger**: an append-only record of every unit that comes in or goes out, with running balances, stock-takes, and a check that it explains what is on the shelf
-- **Sales** that are all-or-nothing, with receipts; prescription-only and **controlled substances** (pharmacist-only, registered customer, and a register with running balances)
+- **Sales** that are all-or-nothing, with printable 80 mm thermal receipts; prescription-only and **controlled substances** (pharmacist-only, registered customer, and a register with running balances)
 - **Returns and refunds**, stock write-offs, expiry alerts, low-stock alerts
 - **Safety checks** at sale time: patient allergies and drug-interaction rules (you supply the rules, see below)
 - **Purchase orders**: reorder suggestions from sales speed, auto-drafted per supplier, partial deliveries
@@ -228,7 +228,7 @@ Render disk snapshots are not a substitute for application-consistent SQLite bac
     pharmacy serve                       # admin; http://127.0.0.1:8080/
     pharmacy serve --bind 127.0.0.1:9000 --workers 4
 
-A counter screen for selling (with live allergy/interaction warnings, pharmacist override and keyboard-wedge barcode scanning), medicine catalogue,
+A counter screen for selling (with live allergy/interaction warnings, pharmacist override, keyboard-wedge barcode scanning and printable receipts), medicine catalogue,
 batch stock, physical stock counts, manual adjustments and alerts with pharmacist-only expired-stock write-offs, customers and allergies, sales with returns, purchasing, supplier invoices
 and payments, and the daily report. Staff creation, PIN recovery and branch lifecycle management are available in the browser; CSV exports and backups remain command-line operations. It uses
 the same accounts, roles, branch rules, lockout and audit log as the CLI, and enforces them **on the server**, not in the page.
