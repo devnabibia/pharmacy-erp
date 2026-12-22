@@ -87,7 +87,7 @@ async function login(w, user, pin) {
   await waitFor(() => withText(w, 'th', 'Batch'), 'stock'); ok(true, 'stock tab renders');
 
   // XSS: hostile customer data must be shown as text, never executed or parsed as HTML
-  const tok = w.sessionStorage.getItem('token');
+  const tok = w.sessionStorage.getItem('pharmacy-token:legacy');
   const evil = '<img src=x onerror="window.__xss=1"><script>window.__xss=2</script>';
   const r = await fetch(BASE + '/api/customers', { method: 'POST', headers: { Authorization: 'Bearer ' + tok }, body: JSON.stringify({ name: evil, phone: '"><svg onload=window.__xss=3>' }) });
   ok(r.status === 201, 'hostile customer record accepted as plain data');
