@@ -195,6 +195,16 @@ async function login(w, user, pin) {
   const savedProfile = await profileResponse.json();
   ok(savedProfile.pharmacy_name === 'Nabibia Community Pharmacy' && savedProfile.address === 'Kisumu',
     'admin pharmacy profile is saved for receipt branding');
+  click(withText(w, 'nav button', 'Sell'));
+  const adminSearch = await waitFor(() => $('input[placeholder^="Search medicines"]'), 'admin POS');
+  type(w, adminSearch, 'Paracetamol');
+  click(await waitFor(() => withText(w, 'tbody tr.click', 'Paracetamol 500mg'), 'admin medicine row'));
+  click(withText(w, 'button', 'Complete sale'));
+  await waitFor(() => withText(w, 'h2', 'Nabibia Community Pharmacy'), 'branded receipt header');
+  ok(!!withText(w, '.receipt-print', 'Nabibia Community Pharmacy') &&
+    !!withText(w, '.receipt-print', 'Thank you for choosing us'),
+    'printed sale receipt includes pharmacy identity and configured footer');
+
 
   const branchPicker = $$(w, 'select').find((sel) => sel.textContent.includes('Choose branch'));
   type(w, branchPicker, 'MAIN');
