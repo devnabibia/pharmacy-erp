@@ -87,6 +87,11 @@ check "duplicate barcode is rejected" "400" "$(code -X POST -H "$(A $PHIL)" $U/a
 check "assistant cannot register a medicine" "403" "$(code -X POST -H "$(A $AMY)" $U/api/medicines -d '{"name":"Blocked Medicine","price":"1.00","reorder_level":1}')"
 check "physical stock count records a correction" "200" "$(code -X POST -H "$(A $PHIL)" $U/api/stock/count -d '{"medicine":"Paracetamol 500mg","batch":"P-1","counted":98,"note":"E2E shelf count"}')"
 check "stock count returns signed adjustment" "-2" "$(j 'd["delta"]' < $BODY)"
+check "assistant cannot adjust stock" "403" "$(code -X POST -H "$(A $AMY)" $U/api/stock/adjust -d '{"medicine":"Paracetamol 500mg","batch":"P-1","delta":-1,"reason":"test"}')"
+check "stock adjustment requires a reason" "400" "$(code -X POST -H "$(A $PHIL)" $U/api/stock/adjust -d '{"medicine":"Paracetamol 500mg","batch":"P-1","delta":-1}')"
+check "zero stock adjustment is rejected" "400" "$(code -X POST -H "$(A $PHIL)" $U/api/stock/adjust -d '{"medicine":"Paracetamol 500mg","batch":"P-1","delta":0,"reason":"test"}')"
+check "pharmacist can record a manual adjustment" "200" "$(code -X POST -H "$(A $PHIL)" $U/api/stock/adjust -d '{"medicine":"Paracetamol 500mg","batch":"P-1","delta":-1,"reason":"damaged pack"}')"
+check "manual adjustment returns the new quantity" "97" "$(j 'd["quantity"]' < $BODY)"
 check "assistant cannot adjust stock" "403" "$(code -X POST -H "$(A $AMY)" $U/api/stock/count -d '{"medicine":"Paracetamol 500mg","batch":"P-1","counted":99}')"
 check "stock count cannot cross branches" "400" "$(code -X POST -H "$(A $ESTHER)" $U/api/stock/count -d '{"medicine":"Morphine 10mg","batch":"M-1","counted":99}')"
 
