@@ -90,6 +90,10 @@ check "stock count returns signed adjustment" "-2" "$(j 'd["delta"]' < $BODY)"
 check "assistant cannot adjust stock" "403" "$(code -X POST -H "$(A $AMY)" $U/api/stock/count -d '{"medicine":"Paracetamol 500mg","batch":"P-1","counted":99}')"
 check "stock count cannot cross branches" "400" "$(code -X POST -H "$(A $ESTHER)" $U/api/stock/count -d '{"medicine":"Morphine 10mg","batch":"M-1","counted":99}')"
 
+check "assistant cannot write off expired stock" "403" "$(code -X POST -H "$(A $AMY)" $U/api/stock/write-off-expired -d '{}')"
+check "pharmacist expired stock write-off endpoint" "200" "$(code -X POST -H "$(A $PHIL)" $U/api/stock/write-off-expired -d '{}')"
+check "empty expired write-off is safe" "0" "$(j 'd["total_units"]' < $BODY)"
+
 # --- browser purchasing and supplier finance API
 check "pharmacist can list suppliers"     "200" "$(code -H "$(A $PHIL)" $U/api/suppliers)"
 check "assistant cannot list suppliers"   "403" "$(code -H "$(A $AMY)" $U/api/suppliers)"
