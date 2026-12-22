@@ -119,6 +119,17 @@ async function viewSell(main) {
   const [meds, customers] = await Promise.all([api('GET', 'medicines'), api('GET', 'customers')]);
   S.medicines = meds; S.customers = customers;
   const search = h('input', { placeholder: 'Search medicines...', oninput: () => drawList() });
+  const scan = h('input', { placeholder: 'Scan barcode and press Enter', onkeydown: async (e) => {
+    if (e.key !== 'Enter') return;
+    const code = scan.value.trim();
+    if (!code) return;
+    try {
+      const found = await api('GET', 'medicines?q=' + encodeURIComponent(code));
+      const exact = found.find((m) => m.barcode === code);
+      if (!exact) { msg.replaceChildren(note('warn', 'No medicine matches barcode ' + code + '.')); return; }
+      addToCart(exact); scan.value = ''; msg.replaceChildren(note('good', exact.name + ' added to the sale.'));
+    } catch (err) { msg.replaceChildren(note('bad', err.message)); }
+  } });
   const list = h('div', { class: 'scroll' });
   const cartBox = h('div');
   const warnBox = h('div');
@@ -131,7 +142,7 @@ async function viewSell(main) {
 
   function drawList() {
     const q = search.value.trim().toLowerCase();
-    const shown = meds.filter((m) => !q || (m.name + ' ' + (m.generic || '') + ' ' + (m.category || '')).toLowerCase().includes(q));
+    const shown = meds.filter((m) => !q || (m.name + ' ' + (m.generic || '') + ' ' + (m.category || '') + ' ' + (m.barcode || '')).toLowerCase().includes(q));
     list.replaceChildren(table(['Medicine', 'Price', 'Stock', ''], shown.slice(0, 200).map((m) =>
       h('tr', { class: 'click', onclick: () => addToCart(m) },
         h('td', {}, m.name, ' ', m.type !== 'otc' ? h('span', { class: 'tag ' + m.type }, m.type === 'rx' ? 'Rx' : 'Controlled') : null,
@@ -193,7 +204,7 @@ async function viewSell(main) {
     }
   }
   main.append(h('div', { class: 'grid' },
-    h('div', { class: 'card' }, h('h2', {}, 'Medicines'), search, list),
+    h('div', { class: 'card' }, h('h2', {}, 'Medicines'), scan, search, list),
     h('div', { class: 'card' }, h('h2', {}, 'Sale'), h('div', { class: 'row' }, cust, rx), cartBox, warnBox,
       h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => sell(false) }, 'Complete sale')), msg)));
   drawList(); drawCart();
@@ -215,6 +226,7 @@ async function viewCatalog(main) {
   const name = h('input', { placeholder: 'Medicine name (e.g. Cetirizine 10mg)' });
   const generic = h('input', { placeholder: 'Generic name (optional)' });
   const category = h('input', { placeholder: 'Category (optional)' });
+  const barcode = h('input', { placeholder: 'Barcode (optional)' });
   const price = h('input', { placeholder: 'Selling price (e.g. 25.00)' });
   const reorder = h('input', { type: 'number', min: '0', value: '10', placeholder: 'Reorder level' });
   const rx = h('input', { type: 'checkbox' });
@@ -222,22 +234,22 @@ async function viewCatalog(main) {
   const list = h('div');
   async function refresh() {
     const medicines = await api('GET', 'medicines');
-    list.replaceChildren(table(['Medicine', 'Generic', 'Category', 'Price', 'Stock', 'Type'],
-      medicines.map((m) => tr([m.name, m.generic || '—', m.category || '—', money(m.price_cents), m.stock, m.type]))));
+    list.replaceChildren(table(['Medicine', 'Generic', 'Category', 'Barcode', 'Price', 'Stock', 'Type'],
+      medicines.map((m) => tr([m.name, m.generic || '—', m.category || '—', m.barcode || '—', money(m.price_cents), m.stock, m.type]))));
   }
   const save = async () => {
     out.replaceChildren();
     try {
-      await api('POST', 'medicines', { name: name.value, generic: generic.value, category: category.value,
+      await api('POST', 'medicines', { name: name.value, generic: generic.value, category: category.value, barcode: barcode.value,
         price: price.value, reorder_level: Number(reorder.value), rx: rx.checked, controlled: controlled.checked });
-      name.value = ''; generic.value = ''; category.value = ''; price.value = '';
+      name.value = ''; generic.value = ''; category.value = ''; barcode.value = ''; price.value = '';
       out.replaceChildren(note('good', 'Medicine added to the catalogue.'));
       await refresh();
     } catch (e) { out.replaceChildren(note('bad', e.message)); }
   };
   main.append(
     h('div', { class: 'card' }, h('h2', {}, 'Register medicine'),
-      h('div', { class: 'row' }, name, generic, category),
+      h('div', { class: 'row' }, name, generic, category, barcode),
       h('div', { class: 'row' }, price, reorder,
         h('label', {}, rx, ' Prescription required'),
         h('label', {}, controlled, ' Controlled medicine'),
