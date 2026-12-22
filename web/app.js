@@ -255,6 +255,7 @@ async function viewStock(main) {
   const reason = h('input', { placeholder: 'Stock count note (optional)' });
   const msg = h('div');
   const count = async () => {
+    if (!counted.value.trim()) { msg.replaceChildren(note('bad', 'Enter the quantity physically counted.')); return; }
     if (!batch.value) { msg.replaceChildren(note('bad', 'There are no stock batches to count.')); return; }
     const [medicine, batchNo] = batch.value.split('::');
     try {
