@@ -217,13 +217,13 @@ REST endpoints (JSON; send `Authorization: Bearer <token>`; admins without a bra
 | `GET /api/report/daily?date=` | pharmacist | daily figures |
 
 ## Tests
-    cargo test                                      # 60 unit tests (in-memory SQLite)
-    cargo build --release && tests/e2e/run.sh       # 84 CLI checks + 53 API checks on a freshly seeded database
-    (cd tests/e2e && npm install) && tests/e2e/run.sh   # also runs 25 checks driving the real page in jsdom
+    cargo test                                      # unit and integration tests (in-memory SQLite)
+    cargo build --release && tests/e2e/run.sh       # CLI and API checks on a freshly seeded database
+    (cd tests/e2e && npm install) && tests/e2e/run.sh   # also drives the browser UI in jsdom
 
 The end-to-end suite builds its own fixture (two branches, four staff, stock, an allergic customer) and covers
 authentication, lockout, session expiry, role and branch enforcement, safety blocks and overrides, controlled
-substances and the stock ledger (including edits behind the program's back), returns, purchasing and invoices,
+substances and the stock ledger (including edits behind the program's back), returns, medicine registration, physical stock counts, purchasing and invoices,
 exports and backups, audit-log tamper detection, hostile input
 (SQL-looking text, script injection, oversized and malformed bodies, a forged `Host`), and that the page shows
 hostile data as inert text. Each check that found a real bug during development is kept as a regression test.
