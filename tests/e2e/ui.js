@@ -113,6 +113,17 @@ async function login(w, user, pin) {
   await waitFor(() => withText(w, '.note.good', 'Stock count saved'), 'stock count saved');
   ok(true, 'physical stock count records the batch correction in the browser');
 
+  const adjustmentSelect = $(w, 'select').filter((el) => el.textContent.includes('Paracetamol 500mg') && el.textContent.includes('P-1'))[1];
+  type(w, adjustmentSelect, 'Paracetamol 500mg::P-1');
+  type(w, $(w, 'input[placeholder="Change in quantity (e.g. -3)"]'), '-1');
+  type(w, $(w, 'input[placeholder="Reason (required)"]'), 'Damaged pack');
+  click(withText(w, 'button', 'Save adjustment'));
+  await waitFor(() => {
+    const row = withText(w, 'tbody tr', 'Paracetamol 500mg');
+    return row && row.textContent.includes('98');
+  }, 'adjusted stock quantity');
+  ok(true, 'manual stock adjustment updates stock and refreshes the browser view');
+
   click(withText(w, 'nav button', 'Sell'));
   await waitFor(() => $(w, 'input[placeholder="Scan barcode and press Enter"]'), 'POS barcode scanner input');
   type(w, $(w, 'input[placeholder="Scan barcode and press Enter"]'), 'CET-UI-001');
