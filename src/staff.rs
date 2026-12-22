@@ -112,7 +112,32 @@ fn hash_pin(salt: &str, pin: &str) -> String {
 /// Legacy hashes are upgraded after the next successful login.
 fn verify_pin(salt: &str, pin: &str, stored: &str) -> bool {
     if let Some(encoded) = stored.strip_prefix("pbkdf2-sha256$") {
-        let Some((rounds, expected)) = encoded.split_once('
+        let Some((rounds, expected)) = encoded.split_once("$") else { return false };
+        let Ok(rounds) = rounds.parse::<u32>() else { return false };
+        if !(1..=2_000_000).contains(&rounds) || expected.len() != 64 {
+            return false;
+        }
+        let actual = hex(&pbkdf2_sha256(pin.as_bytes(), salt.as_bytes(), rounds));
+        ct_eq(&actual, expected)
+    } else {
+        ct_eq(&legacy_hash_pin(salt, pin), stored)
+    }
+}
+
+fn legacy_hash_pin(salt: &str, pin: &str) -> String {
+    let mut digest = Sha256::digest([salt.as_bytes(), pin.as_bytes()].concat());
+    for _ in 0..LEGACY_ITERATIONS {
+        let mut h = Sha256::new();
+        h.update(digest);
+        h.update(salt.as_bytes());
+        digest = h.finalize();
+    }
+    hex(&digest)
+}
+
+fn ct_eq(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
 
 fn new_salt(conn: &Connection) -> Result<String> {
     Ok(conn.query_row("SELECT hex(randomblob(16))", [], |r| r.get(0))?)
