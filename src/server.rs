@@ -657,7 +657,7 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
                 if code.len() < 4 || !code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
                     return Err(ApiError::bad("barcode must be 4-64 letters, digits, hyphens or underscores"));
                 }
-                let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM medicines WHERE barcode = ?1)", [code], |r| r.get(0))?;
+                let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM medicines WHERE barcode = ?1)", [code], |r| r.get(0)).map_err(anyhow::Error::from)?;
                 if exists { return Err(ApiError::bad("barcode is already assigned to another medicine")); }
             }
             let id = db::add_medicine(conn, &name, generic.as_deref(), category.as_deref(), price_cents, reorder, rx, controlled)?;
