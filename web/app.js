@@ -398,7 +398,7 @@ async function viewPurchasing(main) {
         });
         content.push(h('h3', {}, 'Receive delivery'), h('p', { class: 'muted' }, 'Enter the actual quantity delivered, the supplier batch number and the printed expiry date for every line. Stock is added only after you confirm receipt.'));
         content.push(table(['Medicine', 'Qty received', 'Batch / lot', 'Expiry'], receiveRows.map((r) =>
-          h('tr', {}, h('td', {}, r.medicine), h('td', {}, r.qty), h('td', {}, r.batch), h('td', {}, r.expiry))));
+          h('tr', {}, h('td', {}, r.medicine), h('td', {}, r.qty), h('td', {}, r.batch), h('td', {}, r.expiry)))));
         content.push(h('button', { class: 'primary', onclick: async () => {
           const lines = receiveRows.filter((r) => Number(r.qty.value) > 0).map((r) => ({
             medicine: r.medicine, qty: Number(r.qty.value), batch: r.batch.value, expiry: r.expiry.value
