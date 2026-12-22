@@ -233,7 +233,10 @@ async function login(w, user, pin) {
   ok(true, 'admin creates a staff account and assigns a branch in the browser');
   click(await waitFor(() => withText(w, 'nav button', 'Audit log'), 'admin audit log tab'));
   await waitFor(() => withText(w, 'h2', 'Audit log'), 'audit log screen');
-  await waitFor(() => withText(w, '.note.good', 'Audit chain verified'), 'audit integrity status');
+  const auditStatus = await waitFor(() => $(w, '.note.good, .note.bad'), 'audit integrity status response');
+  console.log('AUDIT STATUS: ' + auditStatus.textContent);
+  ok(auditStatus.classList.contains('good') && auditStatus.textContent.includes('Audit chain verified'),
+    'admin audit chain verifies successfully');
   ok(!!withText(w, 'tbody tr', 'pharmacy.profile.update'),
     'admin audit screen shows the pharmacy profile update');
   w.close();
