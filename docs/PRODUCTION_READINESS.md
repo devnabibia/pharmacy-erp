@@ -9,12 +9,12 @@ The development branch is tested by GitHub Actions. The suite covers Rust tests,
 ## Hosting and durable data
 
 - [ ] Do not use the free Render demo for real records. Its filesystem is temporary and can be replaced when the service restarts or redeploys.
-- [ ] Select a host and storage plan with durable persistent storage for the SQLite database, tenant registry, and tenant database directory. Mount storage at a stable path and configure the service to use it.
+- [ ] Select a host and storage plan with durable persistent storage for the SQLite database, tenant registry, and tenant database directory. The included Render Blueprint requires a paid web service and persistent disk; free Render web services cannot attach one. Mount storage at a stable path and configure the service to use it.
 - [ ] Confirm the database, registry, and tenant files all live on durable storage, not the service's ephemeral working directory.
 - [ ] Confirm the service starts successfully after a full restart and can read every existing tenant.
 - [ ] Configure HTTPS at the public edge. Never expose the application directly over plain HTTP on an untrusted network.
 - [ ] Configure a health check at `/api/health` and verify it after deploys.
-- [ ] Keep the admin PIN and all other secrets in the host's secret environment-variable store. Never commit secrets or paste them into logs.
+- [ ] Keep the admin PIN and all other secrets in the host's secret environment-variable store. Never commit secrets or paste them into logs. If using the included Render startup script, keep `PHARMACY_PIN` synchronized when the platform admin PIN changes.
 - [ ] Restrict administrative access and use separate named accounts for each staff member.
 
 ## Backup and recovery
@@ -22,7 +22,7 @@ The development branch is tested by GitHub Actions. The suite covers Rust tests,
 - [ ] Schedule verified backups of the tenant registry and every pharmacy database.
 - [ ] Copy backups off the hosting instance to a separate, access-controlled location.
 - [ ] Encrypt backups and restrict who can restore or download them.
-- [ ] Perform a restore drill into a separate test environment before onboarding a real pharmacy.
+- [ ] Perform a restore drill into a separate test environment before onboarding a real pharmacy. The multi-tenant restore command verifies SQLite integrity, foreign keys and tenant audit chains.
 - [ ] Document recovery steps, backup frequency, and the acceptable data-loss window.
 
 ## Pharmacy operations and data protection
@@ -38,7 +38,7 @@ The development branch is tested by GitHub Actions. The suite covers Rust tests,
 ## Security and operational checks
 
 - [ ] Review staff roles and branch assignments; do not share accounts or PINs.
-- [ ] Confirm lockout, session expiry, logout, and PIN-reset behavior with real user accounts.
+- [ ] Confirm lockout, session expiry, logout, and PIN-reset behavior with real user accounts. Staff PINs are stored using salted PBKDF2-HMAC-SHA256; existing legacy hashes upgrade after a successful login.
 - [ ] Confirm that branch-level stock, sales, purchasing, and staff access are isolated as intended.
 - [ ] Review audit logs and test that audit and stock-ledger verification detect tampering.
 - [ ] Confirm request limits, host restrictions, and TLS proxy configuration.
@@ -47,4 +47,4 @@ The development branch is tested by GitHub Actions. The suite covers Rust tests,
 
 ## Release gate
 
-A release is ready for a controlled pilot only after all applicable checks above have an owner and evidence. Production use requires durable storage, tested recovery, HTTPS, access controls, and local operational/regulatory review. The current free Render demo is for demonstration only.
+A release is ready for a controlled pilot only after all applicable checks above have an owner and evidence. Production use requires durable storage, tested recovery, HTTPS, access controls, and local operational/regulatory review. The current free Render demo is for demonstration only. The included disk-backed Render Blueprint is paid, single-instance, and has brief downtime during redeploys.
