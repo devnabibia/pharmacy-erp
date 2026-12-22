@@ -71,6 +71,13 @@ check "admin may read any branch's sale"  "200" "$(code -H "$(A $GRACE)" -H 'X-B
 check "phil cannot pick another branch"   "403" "$(code -H "$(A $PHIL)" -H 'X-Branch: ELD' $U/api/medicines)"
 check "admin must choose (2 branches)"    "400" "$(code -H "$(A $GRACE)" $U/api/medicines)"
 check "admin with X-Branch works"         "200" "$(code -H "$(A $GRACE)" -H 'X-Branch: ELD' $U/api/medicines)"
+check "pharmacist cannot manage branches" "403" "$(code -H "$(A $PHIL)" $U/api/branches)"
+check "admin lists branches" "200" "$(code -H "$(A $GRACE)" $U/api/branches)"
+check "assistant cannot create branches" "403" "$(code -X POST -H "$(A $AMY)" $U/api/branches -d '{"code":"NEW","name":"New Branch"}')"
+check "admin creates a branch" "201" "$(code -X POST -H "$(A $GRACE)" $U/api/branches -d '{"code":"NEW","name":"New Branch"}')"
+check "new branch appears in branch list" "NEW" "$(curl -s -H "$(A $GRACE)" $U/api/branches | j '[x["code"] for x in d if x["code"] == "NEW"][0]')"
+check "admin closes an empty branch" "200" "$(code -X POST -H "$(A $GRACE)" $U/api/branches/NEW/close -d '{}')"
+check "admin reopens a branch" "200" "$(code -X POST -H "$(A $GRACE)" $U/api/branches/NEW/open -d '{}')"
 
 # --- per-branch reorder levels reach the API
 "$BIN" --db "$DB" --user grace --pin admin-pin-1 --branch ELD medicine reorder "Paracetamol 500mg" --level 77 >/dev/null 2>&1
