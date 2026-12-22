@@ -695,6 +695,20 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
             ));
             ok(json!({ "items": items, "batches": removed.len(), "total_units": total_units }))
         }
+        (Method::Post, ["stock", "adjust"]) => {
+            need(conn, ctx, &me, Role::Pharmacist, "stock.adjust")?;
+            let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
+            let body = read_json(req)?;
+            let medicine = text_field(&body, "medicine", 160)?.ok_or_else(|| ApiError::bad("medicine is required"))?;
+            let batch = text_field(&body, "batch", 100)?.ok_or_else(|| ApiError::bad("batch number is required"))?;
+            let delta = body.get("delta").and_then(Value::as_i64)
+                .filter(|n| (-1_000_000..=1_000_000).contains(n) && *n != 0)
+                .ok_or_else(|| ApiError::bad("adjustment must be a non-zero quantity between -1000000 and 1000000"))?;
+            let reason = text_field(&body, "reason", 300)?.ok_or_else(|| ApiError::bad("a reason is required for stock adjustments"))?;
+            let quantity = db::adjust_stock(conn, br, Some(&me), &medicine, &batch, delta, &reason, ctx.today)?;
+            audit(conn, ctx, &me, "stock.adjust", &format!("{medicine} batch {batch}: {delta:+} ({reason}); {quantity} remaining"));
+            ok(json!({ "medicine": medicine, "batch": batch, "delta": delta, "quantity": quantity, "reason": reason }))
+        }
         (Method::Post, ["stock", "count"]) => {
             need(conn, ctx, &me, Role::Pharmacist, "stock.count")?;
             let br = branches::op_branch(conn, Some(&me), bh.as_deref())?;
