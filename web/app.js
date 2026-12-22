@@ -76,7 +76,7 @@ function showLogin(message) {
 }
 
 // ---------- shell ----------
-const TABS = [['sell', 'Sell', 'assistant'], ['stock', 'Stock', 'assistant'], ['alerts', 'Alerts', 'assistant'],
+const TABS = [['sell', 'Sell', 'assistant'], ['catalog', 'Medicines', 'pharmacist'], ['stock', 'Stock', 'assistant'], ['alerts', 'Alerts', 'assistant'],
   ['customers', 'Customers', 'assistant'], ['sales', 'Sales', 'assistant'], ['purchasing', 'Purchasing', 'pharmacist'], ['report', 'Report', 'pharmacist'], ['staff', 'Staff', 'admin']];
 
 function showApp() {
@@ -85,7 +85,7 @@ function showApp() {
   const header = h('header', {}, h('strong', {}, 'Pharmacy'), nav, whoBox());
   const main = h('main');
   root.replaceChildren(header, main);
-  const views = { sell: viewSell, stock: viewStock, alerts: viewAlerts, customers: viewCustomers, sales: viewSales, purchasing: viewPurchasing, report: viewReport, staff: viewStaff };
+  const views = { sell: viewSell, catalog: viewCatalog, stock: viewStock, alerts: viewAlerts, customers: viewCustomers, sales: viewSales, purchasing: viewPurchasing, report: viewReport, staff: viewStaff };
   if (S.me.role === 'admin' && !S.me.branch && S.me.branches.length > 1 && !S.branch) {
     main.append(note('warn', 'Choose a branch (top right) to continue.'));
     return;
@@ -209,11 +209,66 @@ function receiptView(r) {
     h('p', {}, h('strong', {}, 'TOTAL ' + money(r.total_cents))));
 }
 
+// ---------- medicine catalogue ----------
+async function viewCatalog(main) {
+  const out = h('div');
+  const name = h('input', { placeholder: 'Medicine name (e.g. Cetirizine 10mg)' });
+  const generic = h('input', { placeholder: 'Generic name (optional)' });
+  const category = h('input', { placeholder: 'Category (optional)' });
+  const price = h('input', { placeholder: 'Selling price (e.g. 25.00)' });
+  const reorder = h('input', { type: 'number', min: '0', value: '10', placeholder: 'Reorder level' });
+  const rx = h('input', { type: 'checkbox' });
+  const controlled = h('input', { type: 'checkbox' });
+  const list = h('div');
+  async function refresh() {
+    const medicines = await api('GET', 'medicines');
+    list.replaceChildren(table(['Medicine', 'Generic', 'Category', 'Price', 'Stock', 'Type'],
+      medicines.map((m) => tr([m.name, m.generic || '—', m.category || '—', money(m.price_cents), m.stock, m.type]))));
+  }
+  const save = async () => {
+    out.replaceChildren();
+    try {
+      await api('POST', 'medicines', { name: name.value, generic: generic.value, category: category.value,
+        price: price.value, reorder_level: Number(reorder.value), rx: rx.checked, controlled: controlled.checked });
+      name.value = ''; generic.value = ''; category.value = ''; price.value = '';
+      out.replaceChildren(note('good', 'Medicine added to the catalogue.'));
+      await refresh();
+    } catch (e) { out.replaceChildren(note('bad', e.message)); }
+  };
+  main.append(
+    h('div', { class: 'card' }, h('h2', {}, 'Register medicine'),
+      h('div', { class: 'row' }, name, generic, category),
+      h('div', { class: 'row' }, price, reorder,
+        h('label', {}, rx, ' Prescription required'),
+        h('label', {}, controlled, ' Controlled medicine'),
+        h('button', { class: 'primary', onclick: save }, 'Add medicine')),
+      out),
+    h('div', { class: 'card' }, h('h2', {}, 'Medicine catalogue'), list));
+  await refresh();
+}
+
 // ---------- stock / alerts ----------
 async function viewStock(main) {
-  const rows = await api('GET', 'stock');
-  main.append(h('div', { class: 'card' }, h('h2', {}, 'Stock by batch'),
-    table(['Medicine', 'Batch', 'Expiry', 'Qty'], rows.map((b) => tr([b.medicine, b.batch, b.expiry + (b.expired ? '  EXPIRED' : ''), b.quantity], null, [3])), { num: [3] })));
+  const [rows, medicines] = await Promise.all([api('GET', 'stock'), api('GET', 'medicines')]);
+  const batch = h('select', {}, rows.map((b) => h('option', { value: b.medicine + '::' + b.batch }, b.medicine + ' — ' + b.batch + ' (system: ' + b.quantity + ')')));
+  const counted = h('input', { type: 'number', min: '0', placeholder: 'Counted quantity' });
+  const reason = h('input', { placeholder: 'Stock count note (optional)' });
+  const msg = h('div');
+  const count = async () => {
+    const [medicine, batchNo] = batch.value.split('::');
+    try {
+      const r = await api('POST', 'stock/count', { medicine, batch: batchNo, counted: Number(counted.value), note: reason.value });
+      msg.replaceChildren(note('good', 'Stock count saved. System ' + r.system_qty + ', counted ' + r.counted + ', adjustment ' + (r.delta > 0 ? '+' : '') + r.delta + '.'));
+      const fresh = await api('GET', 'stock');
+      batch.replaceChildren(...fresh.map((b) => h('option', { value: b.medicine + '::' + b.batch }, b.medicine + ' — ' + b.batch + ' (system: ' + b.quantity + ')')));
+    } catch (e) { msg.replaceChildren(note('bad', e.message)); }
+  };
+  main.append(
+    h('div', { class: 'card' }, h('h2', {}, 'Stock by batch'),
+      table(['Medicine', 'Batch', 'Expiry', 'Qty'], rows.map((b) => tr([b.medicine, b.batch, b.expiry + (b.expired ? '  EXPIRED' : ''), b.quantity], null, [3])), { num: [3] })),
+    h('div', { class: 'card' }, h('h2', {}, 'Physical stock count'),
+      h('p', { class: 'muted' }, 'Choose a batch and enter the quantity physically counted. Differences are recorded in the stock ledger.'),
+      h('div', { class: 'row' }, batch, counted, reason, h('button', { class: 'primary', onclick: count }, 'Save stock count')), msg));
 }
 async function viewAlerts(main) {
   const a = await api('GET', 'alerts');
