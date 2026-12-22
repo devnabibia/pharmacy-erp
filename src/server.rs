@@ -481,6 +481,32 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
             audit(conn, ctx, &me, "branch.open", &format!("reopened branch {}", code.to_uppercase()));
             ok(json!({ "code": code.to_uppercase(), "active": true }))
         }
+        (Method::Post, ["staff"]) => {
+            need(conn, ctx, &me, Role::Admin, "staff.add")?;
+            let body = read_json(req)?;
+            let username = text_field(&body, "username", 32)?.ok_or_else(|| ApiError::bad("username is required"))?;
+            let full_name = text_field(&body, "full_name", 120)?.ok_or_else(|| ApiError::bad("full name is required"))?;
+            let role_text = text_field(&body, "role", 20)?.ok_or_else(|| ApiError::bad("role is required"))?;
+            let role = match role_text.as_str() {
+                "assistant" => Role::Assistant,
+                "pharmacist" => Role::Pharmacist,
+                "admin" => Role::Admin,
+                _ => return Err(ApiError::bad("role must be assistant, pharmacist or admin")),
+            };
+            let pin = text_field(&body, "pin", 256)?.ok_or_else(|| ApiError::bad("initial PIN is required"))?;
+            let branch_code = text_field(&body, "branch", 12)?;
+            let branch_id = match branch_code.as_deref() {
+                Some(code) => {
+                    let b = branches::by_code(conn, code)?;
+                    branches::require_active(conn, b.id)?;
+                    Some(b.id)
+                }
+                None => None,
+            };
+            let id = staff::add_staff(conn, &username, &full_name, role, &pin, branch_id)?;
+            audit(conn, ctx, &me, "staff.add", &format!("created {role_text} account '{username}'"));
+            created(json!({ "id": id, "username": username, "full_name": full_name, "role": role_text, "branch": branch_code }))
+        }
         (Method::Get, ["staff"]) => {
             need(conn, ctx, &me, Role::Admin, "staff.list")?;
             let rows = staff::list_staff(conn)?;
