@@ -12,7 +12,13 @@ async function waitFor(fn, what, ms = 5000) {
 async function open(pre) {
   const dom = await JSDOM.fromURL(BASE + '/', {
     runScripts: 'dangerously', resources: 'usable', pretendToBeVisual: true,
-    beforeParse(w) { w.fetch = (u, o) => fetch(new URL(u, BASE).href, o); w.print = () => { w.__printCalled = true; }; if (pre) pre(w); },
+    beforeParse(w) {
+      w.fetch = (u, o) => fetch(new URL(u, BASE).href, o);
+      w.print = () => { w.__printCalled = true; };
+      w.__downloads = [];
+      w.HTMLAnchorElement.prototype.click = function () { w.__downloads.push({ filename: this.download, href: this.href }); };
+      if (pre) pre(w);
+    },
   });
   return dom.window;
 }
@@ -84,6 +90,9 @@ async function login(w, user, pin) {
   click(withText(w, 'nav button', 'Report'));
   await waitFor(() => withText(w, '.kpi', 'Gross profit'), 'report KPIs');
   ok(true, 'report tab shows the daily figures');
+  click(withText(w, 'button', 'Export CSV'));
+  ok(w.__downloads.some((d) => d.filename.startsWith('daily-report-') && d.href.includes('Gross%20profit')),
+    'daily report exports a dated CSV summary');
 
   click(withText(w, 'nav button', 'Alerts'));
   await waitFor(() => withText(w, 'h2', 'Low stock'), 'alerts'); ok(true, 'alerts tab renders');
