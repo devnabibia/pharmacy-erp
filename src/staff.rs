@@ -513,6 +513,31 @@ mod tests {
     }
 
     #[test]
+    fn pbkdf2_hmac_sha256_matches_rfc_vector() {
+        assert_eq!(
+            hex(&pbkdf2_sha256(b"password", b"salt", 1)),
+            "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
+        );
+    }
+
+    #[test]
+    fn successful_login_upgrades_legacy_pin_hash() {
+        let c = conn();
+        add_staff(&c, "legacy", "Legacy User", Role::Admin, "secret1", None).unwrap();
+        let salt: String = c.query_row("SELECT pin_salt FROM staff WHERE username='legacy'", [], |r| r.get(0)).unwrap();
+        c.execute(
+            "UPDATE staff SET pin_hash = ?1 WHERE username = 'legacy'",
+            [legacy_hash_pin(&salt, "secret1")],
+        ).unwrap();
+
+        assert!(authenticate(&c, "legacy", "secret1", 1_000).is_ok());
+        let stored: String = c.query_row("SELECT pin_hash FROM staff WHERE username='legacy'", [], |r| r.get(0)).unwrap();
+        assert!(stored.starts_with("pbkdf2-sha256$"), "legacy hash was not upgraded");
+        assert!(authenticate(&c, "legacy", "secret1", 1_001).is_ok());
+        assert!(authenticate(&c, "legacy", "wrong-pin", 1_002).is_err());
+    }
+
+    #[test]
     fn administrator_pin_reset_invalidates_existing_sessions_and_replaces_pin() {
         let c = conn();
         let id = add_staff(&c, "owner", "Owner", Role::Admin, "old-pin-1", None).unwrap();
