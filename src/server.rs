@@ -620,7 +620,7 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
             }))
         }
         (Method::Post, ["supplier-invoices", id, "payments"]) => {
-            need(conn, ctx, &me, Role::Pharmacist, "supplier_invoices.pay")?;
+            need(conn, ctx, &me, Role::Admin, "supplier_invoices.pay")?;
             let id: i64 = id.parse().map_err(|_| ApiError::bad("bad invoice id"))?;
             let body = read_json(req)?;
             let amount = text_field(&body, "amount", 40)?.ok_or_else(|| ApiError::bad("payment amount is required"))?;
