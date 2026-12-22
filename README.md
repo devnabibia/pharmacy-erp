@@ -69,7 +69,7 @@ Create an admin to switch access control on:
 | Role       | Can do |
 |------------|--------|
 | assistant  | Look things up, add customers, ring up ordinary sales, view alerts |
-| pharmacist | Everything above, plus controlled substances, receiving/adjusting stock, returns and refunds, reports, purchase orders, invoices (record), allergies, interaction rules, exports, customer history |
+| pharmacist | Everything above, plus medicine registration, controlled substances, receiving and physical stock counts, returns and refunds, reports, purchase orders, invoice entry, allergies, interaction rules, exports, customer history |
 | admin      | Everything, plus staff, branches, paying/voiding invoices, importing/removing interaction rules, audit log, backups, the web server |
 
 Credentials: `--user`/`--pin` or `PHARMACY_USER`/`PHARMACY_PIN`; if the PIN is omitted at a terminal you are
