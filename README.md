@@ -175,7 +175,28 @@ them. Invoices linked to an order warn when the invoiced total exceeds the value
 CSV files are UTF-8 with a BOM (Excel-friendly), private to your user on Unix, never overwritten without `--force`,
 and text that starts with `=`, `+`, `-` or `@` is prefixed with `'` so a spreadsheet cannot run it as a formula. A
 backup is a consistent copy that is safe to take while the program is in use; **to restore, point `--db` at it or
-copy it over `pharmacy.db`**. It contains patient data and PIN hashes: keep it safe and off this machine.
+copy it over `pharmacy.db`**. It contains patient data and PIN hashes: keep it encrypted and off this machine.
+On Unix, backup files are owner-only (0600).
+
+For the multi-pharmacy registry deployment, back up the registry and every tenant together:
+```sh
+pharmacy --db /var/lib/pharmacy/registry.sqlite3 tenant backup \
+  --root /var/lib/pharmacy/tenants --out /mnt/secure-backups/pharmacy-2026-12-22
+```
+The destination directory must be new. On Unix it is restricted to the owner (0700), and its SQLite files
+are owner-only (0600). The command verifies SQLite integrity, foreign-key consistency and each tenant's audit
+chain. Copy the complete backup directory to encrypted off-host storage; the application does not encrypt or
+schedule off-host copies automatically.
+
+Restore only into new, empty paths (their parent directories must already exist):
+```sh
+pharmacy --db /var/lib/pharmacy/registry.sqlite3 tenant restore \
+  --from /mnt/secure-backups/pharmacy-2026-12-22 \
+  --registry-out /var/lib/pharmacy-restored/registry.sqlite3 \
+  --root-out /var/lib/pharmacy-restored/tenants
+```
+The restore refuses to overwrite existing destinations and verifies the restored databases and audit chains.
+Test the restored system separately before directing live traffic to it.
 
 ## Web interface and REST API
     pharmacy serve                       # admin; http://127.0.0.1:8080/
@@ -183,7 +204,7 @@ copy it over `pharmacy.db`**. It contains patient data and PIN hashes: keep it s
 
 A counter screen for selling (with live allergy/interaction warnings, pharmacist override and keyboard-wedge barcode scanning), medicine catalogue,
 batch stock, physical stock counts, manual adjustments and alerts with pharmacist-only expired-stock write-offs, customers and allergies, sales with returns, purchasing, supplier invoices
-and payments, and the daily report. Staff account creation/assignment, exports and backups stay on the command line; the browser supports staff creation, PIN recovery and branch lifecycle management. It uses
+and payments, and the daily report. Staff creation, PIN recovery and branch lifecycle management are available in the browser; CSV exports and backups remain command-line operations. It uses
 the same accounts, roles, branch rules, lockout and audit log as the CLI, and enforces them **on the server**, not in the page.
 
 **Security.** There is no TLS in the program.
