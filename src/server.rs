@@ -507,6 +507,33 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
             audit(conn, ctx, &me, "staff.add", &format!("created {role_text} account '{username}'"));
             created(json!({ "id": id, "username": username, "full_name": full_name, "role": role_text, "branch": branch_code }))
         }
+        (Method::Get, ["audit"]) => {
+            need(conn, ctx, &me, Role::Admin, "audit.list")?;
+            let user = q.get("user").map(String::as_str).filter(|s| !s.trim().is_empty());
+            let from = q.get("from").filter(|s| !s.is_empty()).map(|s| {
+                s.parse::<NaiveDate>().map_err(|_| ApiError::bad("'from' must be a date like 2026-12-31"))
+            }).transpose()?;
+            let to = q.get("to").filter(|s| !s.is_empty()).map(|s| {
+                s.parse::<NaiveDate>().map_err(|_| ApiError::bad("'to' must be a date like 2026-12-31"))
+            }).transpose()?;
+            if matches!((from, to), (Some(a), Some(b)) if a > b) {
+                return Err(ApiError::bad("'from' must not be after 'to'"));
+            }
+            let limit = q.get("limit").map(|s| s.parse::<i64>()
+                .map_err(|_| ApiError::bad("'limit' must be a number"))).transpose()?.unwrap_or(100);
+            if !(1..=500).contains(&limit) {
+                return Err(ApiError::bad("'limit' must be between 1 and 500"));
+            }
+            let rows = staff::list_audit(conn, user, from, to, limit)?;
+            let (verified, broken_at) = staff::verify_audit(conn)?;
+            ok(json!({
+                "entries": rows.into_iter().map(|row| json!({
+                    "id": row.id, "at": row.at, "username": row.username,
+                    "action": row.action, "detail": row.detail
+                })).collect::<Vec<_>>(),
+                "integrity": { "verified": broken_at.is_none(), "checked": verified, "broken_at": broken_at }
+            }))
+        }
         (Method::Get, ["staff"]) => {
             need(conn, ctx, &me, Role::Admin, "staff.list")?;
             let rows = staff::list_staff(conn)?;
