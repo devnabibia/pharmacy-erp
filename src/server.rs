@@ -571,7 +571,7 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
                 let expiry = text_field(line, "expiry", 10)?.ok_or_else(|| ApiError::bad("expiry date is required"))?
                     .parse::<NaiveDate>().map_err(|_| ApiError::bad("expiry must be YYYY-MM-DD"))?;
                 Ok(orders::ReceiveLine { medicine, qty, batch, expiry })
-            }).collect::<Result<Vec<_>, ApiError>>()?;
+            }).collect::<std::result::Result<Vec<_>, ApiError>>()?;
             let status = orders::receive_po(conn, br, Some(&me), id, &lines, ctx.today)?;
             audit(conn, ctx, &me, "purchase_order.receive", &format!("PO #{id}; status {status}"));
             ok(json!({"ok": true, "status": status}))
