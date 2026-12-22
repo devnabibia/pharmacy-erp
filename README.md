@@ -14,7 +14,7 @@ See the [production readiness checklist](docs/PRODUCTION_READINESS.md) before us
 - **Purchase orders**: reorder suggestions from sales speed, auto-drafted per supplier, partial deliveries
 - **Supplier invoices and payments**, with a check against what was actually received and a payables ageing report
 - **Multiple branches**: separate stock and sales per branch, stock transfers, per-branch or combined reports
-- **Staff accounts** (assistant / pharmacist / admin), lockout after failed logins, and a **tamper-evident audit log**
+- **Staff accounts** (assistant / pharmacist / admin), lockout after failed logins, and a **tamper-evident audit log**; PINs use salted PBKDF2-HMAC-SHA256 and legacy hashes upgrade on successful login
 - **CSV export**, per-customer purchase history, and verified **backups**
 - **Web interface and REST API** with the same accounts, roles and rules
 - Money is stored as whole cents; existing databases upgrade themselves when opened
