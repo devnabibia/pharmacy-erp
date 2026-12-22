@@ -37,6 +37,6 @@ jobs:
         working-directory: tests/e2e
         run: npm install --no-audit --no-fund
       - name: Run CLI, API and browser end-to-end tests
-        run: tests/e2e/run.sh
+        run: bash tests/e2e/run.sh
       - name: Check web application JavaScript syntax
         run: node --check web/app.js && node --check web/control.js
