@@ -533,6 +533,42 @@ fn dispatch(conn: &mut Connection, hosts: &[String], req: &mut Request, ctx: &Ct
             audit(conn, ctx, &me, "web.logout", "");
             ok(json!({ "ok": true }))
         }
+        (Method::Get, ["pharmacy", "profile"]) => {
+            let keys = ["pharmacy_name", "address", "phone", "email", "kra_pin", "license_no", "receipt_footer"];
+            let mut profile = serde_json::Map::new();
+            for key in keys {
+                let value: String = conn.query_row("SELECT COALESCE((SELECT value FROM meta WHERE key = ?1), '')", [key], |r| r.get(0))
+                    .map_err(|e| ApiError::new(500, format!("could not read pharmacy profile: {e}")))?;
+                profile.insert(key.to_string(), Value::String(value));
+            }
+            ok(Value::Object(profile))
+        }
+        (Method::Put, ["pharmacy", "profile"]) => {
+            need(conn, ctx, &me, Role::Admin, "pharmacy.profile.update")?;
+            let body = read_json(req)?;
+            let fields = [
+                ("pharmacy_name", 120usize), ("address", 240), ("phone", 40),
+                ("email", 120), ("kra_pin", 40), ("license_no", 80), ("receipt_footer", 240),
+            ];
+            for (key, max) in fields {
+                if body.get(key).is_some() {
+                    let value = text_field(&body, key, max)?.unwrap_or_default();
+                    conn.execute(
+                        "INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                        rusqlite::params![key, value],
+                    ).map_err(|e| ApiError::new(500, format!("could not save pharmacy profile: {e}")))?;
+                }
+            }
+            audit(conn, ctx, &me, "pharmacy.profile.update", "updated pharmacy receipt profile");
+            let keys = ["pharmacy_name", "address", "phone", "email", "kra_pin", "license_no", "receipt_footer"];
+            let mut profile = serde_json::Map::new();
+            for key in keys {
+                let value: String = conn.query_row("SELECT COALESCE((SELECT value FROM meta WHERE key = ?1), '')", [key], |r| r.get(0))
+                    .map_err(|e| ApiError::new(500, format!("could not read pharmacy profile: {e}")))?;
+                profile.insert(key.to_string(), Value::String(value));
+            }
+            ok(Value::Object(profile))
+        }
         (Method::Get, ["me"]) => ok(me_json(conn, &me, ctx.today)?),
 
 
