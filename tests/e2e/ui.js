@@ -186,6 +186,15 @@ async function login(w, user, pin) {
   click(newBranchRow().querySelector('button'));
   await waitFor(() => newBranchRow() && newBranchRow().textContent.includes('Open'), 'branch reopened');
   ok(true, 'admin reopens a branch from the browser');
+
+  type(w, $(w, 'input[placeholder="Username"]'), 'webuser');
+  type(w, $(w, 'input[placeholder="Full name"]'), 'Web User');
+  type(w, $(w, 'input[placeholder="Temporary PIN (min 6)"]'), 'web-pin-1');
+  const staffBranchPicker = $$(w, 'select').find((sel) => sel.textContent.includes('Any branch'));
+  type(w, staffBranchPicker, 'MAIN');
+  click(withText(w, 'button', 'Add staff'));
+  await waitFor(() => withText(w, 'tbody tr', 'webuser'), 'new staff account appears');
+  ok(true, 'admin creates a staff account and assigns a branch in the browser');
   w.close();
 
   // ---------------- dead token ----------------
