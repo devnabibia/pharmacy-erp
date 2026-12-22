@@ -122,7 +122,7 @@ tbody tr:last-child td { border-bottom: 0; }
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 tr.click { cursor: pointer; transition: background .15s ease; }
 tr.click:hover { background: #f1f8f7; }
-.row { display: flex; gap: 9px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
+.field { display: grid; gap: 6px; margin: 12px 0; font-weight: 600; }\n.field input { width: 100%; font-weight: 400; }\n.row { display: flex; gap: 9px; flex-wrap: wrap; align-items: center; margin: 10px 0; }
 .row > input:not([type=checkbox]), .row > select { flex: 1 1 150px; }
 .muted { color: var(--muted); }
 .tag {
