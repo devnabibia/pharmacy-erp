@@ -1,6 +1,7 @@
 //! Web interface and REST API for the counter: catalogue, sales, batch stock counts, alerts,
 //! customers and allergies, returns, purchasing, supplier invoices and the daily report.
-//! Staff/branch administration, exports and backups stay on the command line.
+//! Staff/branch administration, pharmacy receipt settings and audit review are available in the browser;
+//! exports and backups also have command-line workflows.
 //!
 //! Security model, in short:
 //!  * Listens on localhost only unless `--allow-remote` is given: there is no TLS here, so
