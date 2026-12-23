@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://pharmacy-erp-demo.onrender.com/api/:path*"
+    }
+  ]
+}
