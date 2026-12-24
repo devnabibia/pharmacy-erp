@@ -362,3 +362,55 @@ header > strong.brand { font-size: 20px; letter-spacing: -.5px; }
   }
   .app-layout main { padding: 18px 10px 30px; }
 }
+
+
+/* Refined pharmacy menu: clear hierarchy, balanced spacing and readable labels */
+.sidebar {
+  background: #f8fafc;
+  padding: 24px 14px;
+  border-right: 1px solid #dce5ed;
+}
+.sidebar-heading {
+  padding: 0 12px 12px;
+  margin: 0 0 10px;
+  color: #8a99a9;
+  font-size: 11px;
+  line-height: 1.2;
+  font-weight: 800;
+  letter-spacing: .12em;
+}
+.app-layout .sidebar nav { gap: 5px; }
+.app-layout .sidebar nav button {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 13px;
+  border-radius: 8px;
+  border-left: 3px solid transparent;
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.35;
+}
+.app-layout .sidebar nav button.on {
+  border-left-color: #087f73;
+  background: #e7f4f2;
+  color: #075e56;
+  box-shadow: none;
+}
+.app-layout .sidebar nav button:hover:not(.on) {
+  background: #edf2f7;
+  color: #17354b;
+}
+.app-layout main { background: #f3f6fa; }
+@media (max-width: 760px) {
+  .app-layout { grid-template-columns: 196px minmax(0, 1fr) !important; }
+  .app-layout .sidebar { padding: 18px 9px; }
+  .sidebar-heading { padding-left: 9px; }
+  .app-layout .sidebar nav button { min-height: 42px; font-size: 12.5px; }
+  .app-layout main { padding: 16px 10px 28px; }
+}
+@media (max-width: 420px) {
+  .app-layout { grid-template-columns: 142px minmax(0, 1fr) !important; }
+  .app-layout .sidebar nav button { padding: 9px 6px; font-size: 11.5px; }
+  .sidebar-heading { font-size: 10px; }
+}
