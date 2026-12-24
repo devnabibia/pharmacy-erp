@@ -93,14 +93,7 @@ function showApp() {
   const main = h('main');
   const sidebar = h('aside', { class: 'sidebar' }, nav);
   const layout = h('div', { class: 'app-layout' }, sidebar, main);
-  const toggle = h('button', {
-    class: 'menu-toggle', type: 'button', 'aria-expanded': 'true',
-    onclick: () => {
-      layout.classList.toggle('sidebar-collapsed');
-      toggle.setAttribute('aria-expanded', String(!layout.classList.contains('sidebar-collapsed')));
-    }
-  }, '☰ Menu');
-  const header = h('header', {}, h('strong', { class: 'brand' }, 'Pharmacy'), toggle, whoBox());
+  const header = h('header', {}, h('strong', { class: 'brand' }, 'Pharmacy'), whoBox());
   root.replaceChildren(header, layout);
   const views = { sell: viewSell, catalog: viewCatalog, stock: viewStock, alerts: viewAlerts, customers: viewCustomers, sales: viewSales, purchasing: viewPurchasing, report: viewReport, staff: viewStaff, profile: viewPharmacyProfile, audit: viewAudit };
   if (S.me.role === 'admin' && !S.me.branch && S.me.branches.length > 1 && !S.branch) {
