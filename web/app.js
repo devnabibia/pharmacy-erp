@@ -88,11 +88,20 @@ const TABS = [['sell', 'Sell', 'assistant'], ['catalog', 'Medicines', 'pharmacis
   ['customers', 'Customers', 'assistant'], ['sales', 'Sales', 'assistant'], ['purchasing', 'Purchasing', 'pharmacist'], ['report', 'Report', 'pharmacist'], ['staff', 'Staff', 'admin'], ['profile', 'Pharmacy profile', 'admin'], ['audit', 'Audit log', 'admin']];
 
 function showApp() {
-  const nav = h('nav', {}, TABS.filter((t) => atLeast(t[2])).map(([id, label]) =>
+  const nav = h('nav', { 'aria-label': 'Main navigation' }, TABS.filter((t) => atLeast(t[2])).map(([id, label]) =>
     h('button', { class: S.tab === id ? 'on' : '', onclick: () => { S.tab = id; showApp(); } }, label)));
-  const header = h('header', {}, h('strong', {}, 'Pharmacy'), nav, whoBox());
   const main = h('main');
-  root.replaceChildren(header, main);
+  const sidebar = h('aside', { class: 'sidebar' }, nav);
+  const layout = h('div', { class: 'app-layout' }, sidebar, main);
+  const toggle = h('button', {
+    class: 'menu-toggle', type: 'button', 'aria-expanded': 'true',
+    onclick: () => {
+      layout.classList.toggle('sidebar-collapsed');
+      toggle.setAttribute('aria-expanded', String(!layout.classList.contains('sidebar-collapsed')));
+    }
+  }, '☰ Menu');
+  const header = h('header', {}, h('strong', { class: 'brand' }, 'Pharmacy'), toggle, whoBox());
+  root.replaceChildren(header, layout);
   const views = { sell: viewSell, catalog: viewCatalog, stock: viewStock, alerts: viewAlerts, customers: viewCustomers, sales: viewSales, purchasing: viewPurchasing, report: viewReport, staff: viewStaff, profile: viewPharmacyProfile, audit: viewAudit };
   if (S.me.role === 'admin' && !S.me.branch && S.me.branches.length > 1 && !S.branch) {
     main.append(note('warn', 'Choose a branch (top right) to continue.'));
