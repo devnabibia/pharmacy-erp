@@ -91,7 +91,7 @@ function showApp() {
   const nav = h('nav', { 'aria-label': 'Main navigation' }, TABS.filter((t) => atLeast(t[2])).map(([id, label]) =>
     h('button', { class: S.tab === id ? 'on' : '', onclick: () => { S.tab = id; showApp(); } }, label)));
   const main = h('main');
-  const sidebar = h('aside', { class: 'sidebar' }, nav);
+  const sidebar = h('aside', { class: 'sidebar' }, h('div', { class: 'sidebar-heading' }, 'MENU'), nav);
   const layout = h('div', { class: 'app-layout' }, sidebar, main);
   const header = h('header', {}, h('strong', { class: 'brand' }, 'Pharmacy'), whoBox());
   root.replaceChildren(header, layout);
