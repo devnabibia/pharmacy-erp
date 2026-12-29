@@ -1,3 +1,7 @@
+# Nabibia Pharmacy ERP
+
+Standalone retail pharmacy management SaaS by Nabibia Systems. See the [retail SaaS roadmap](docs/RETAIL_SAAS_ROADMAP.md) for the delivery plan.
+
 # Pharmacy Management System (Rust)
 
 A single-binary, SQLite-backed system for running one or several pharmacies, from a command line
